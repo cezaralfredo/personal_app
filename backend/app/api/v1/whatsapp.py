@@ -49,6 +49,16 @@ async def get_whatsapp_config(
     return _to_connection_out(conn) if conn else None
 
 
+@router.get("/refresh-qr", response_model=WhatsAppConnectionOut | None)
+async def refresh_whatsapp_qr(
+    ctx: AuthContext = Depends(require_trainer),
+    db: AsyncSession = Depends(get_db_session),
+) -> WhatsAppConnectionOut | None:
+    service = WhatsAppService(db)
+    conn = await service.refresh_live_qr(ctx.tenant_id)
+    return _to_connection_out(conn) if conn else None
+
+
 @router.put("/config", response_model=WhatsAppConnectionOut)
 async def save_whatsapp_config(
     body: WhatsAppConfigureRequest,

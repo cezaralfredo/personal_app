@@ -24,6 +24,8 @@ interface MessageLog {
   created_at: string;
 }
 
+const isLocalDev = import.meta.env.DEV;
+
 export const WhatsAppSettingsPanel: React.FC<{ token: string }> = ({ token }) => {
   const [provider, setProvider] = useState<"meta_official" | "waha" | "evolution">("waha");
   const [displayPhone, setDisplayPhone] = useState("");
@@ -64,7 +66,7 @@ export const WhatsAppSettingsPanel: React.FC<{ token: string }> = ({ token }) =>
     void loadConfigAndLogs();
   }, [token]);
 
-  // Escuta SSE em tempo real enquanto o modal de QR Code estiver aberto
+  // Escuta SSE em tempo real + fallback de atualização automática a cada 3s enquanto o modal estiver aberto
   useEffect(() => {
     if (!qrModalOpen) return;
 
@@ -73,9 +75,8 @@ export const WhatsAppSettingsPanel: React.FC<{ token: string }> = ({ token }) =>
       try {
         const data = JSON.parse((evt as MessageEvent).data);
         setLiveStatus(data.status);
-        setLiveQr(data.qr_base64 || null);
+        if (data.qr_base64) setLiveQr(data.qr_base64);
 
-        // Fecha o modal automaticamente assim que o celular escanear e conectar (`working`)
         if (data.status === "working") {
           setStatusMessage("WhatsApp conectado automaticamente com sucesso!");
           setQrModalOpen(false);
@@ -86,8 +87,27 @@ export const WhatsAppSettingsPanel: React.FC<{ token: string }> = ({ token }) =>
       }
     });
 
+    const interval = window.setInterval(async () => {
+      try {
+        const fresh = await apiRequest<WhatsAppConnection | null>("/whatsapp/refresh-qr", {}, token);
+        if (fresh) {
+          setConnection(fresh);
+          setLiveStatus(fresh.status);
+          if (fresh.last_qr_base64) setLiveQr(fresh.last_qr_base64);
+          if (fresh.status === "working") {
+            setStatusMessage("WhatsApp conectado automaticamente com sucesso!");
+            setQrModalOpen(false);
+            void loadConfigAndLogs();
+          }
+        }
+      } catch {
+        // Ignora oscilações momentâneas
+      }
+    }, 3000);
+
     return () => {
       es.close();
+      window.clearInterval(interval);
     };
   }, [qrModalOpen, token]);
 
@@ -114,9 +134,9 @@ export const WhatsAppSettingsPanel: React.FC<{ token: string }> = ({ token }) =>
       setConnection(saved);
 
       if (provider === "waha" || provider === "evolution") {
-        // Abre a janela automática do QR Code imediatamente
         setQrModalOpen(true);
         setLiveStatus("connecting");
+        setLiveQr(null);
       }
 
       const connected = await apiRequest<WhatsAppConnection>(
@@ -167,7 +187,7 @@ export const WhatsAppSettingsPanel: React.FC<{ token: string }> = ({ token }) =>
       setStatusMessage(
         res.ok
           ? "Mensagem enviada com sucesso!"
-          : "Conexão ainda não está em estado 'working' ou servidor externo offline."
+          : "Conecte o WhatsApp primeiro (status Conectado) antes de disparar mensagens."
       );
       await loadConfigAndLogs();
     } catch (err) {
@@ -264,9 +284,9 @@ export const WhatsAppSettingsPanel: React.FC<{ token: string }> = ({ token }) =>
             ) : (
               <>
                 <div className="field">
-                  <label>URL Customizada do Servidor (deixe em branco para usar o servidor gerenciado do SaaS)</label>
+                  <label>URL Customizada do Servidor (deixe em branco para usar o motor interno da plataforma)</label>
                   <input
-                    placeholder={provider === "waha" ? "http://waha:3000" : "http://evolution:8080"}
+                    placeholder={provider === "waha" ? "Usa o WAHA GOWS integrado por padrão" : "http://evolution-api:8080"}
                     value={customBaseUrl}
                     onChange={(e) => setCustomBaseUrl(e.target.value)}
                   />
@@ -296,12 +316,11 @@ export const WhatsAppSettingsPanel: React.FC<{ token: string }> = ({ token }) =>
                 )}
               </button>
 
-              {(provider === "waha" || provider === "evolution") && (
+              {isLocalDev && (provider === "waha" || provider === "evolution") && (
                 <button
                   type="button"
                   className="btn btn-outline"
                   onClick={() => void handleDevSimulateQr("scan_qr_code")}
-                  title="Útil para testar o modal SSE localmente sem container WAHA rodando"
                 >
                   <Smartphone size={16} /> Testar Modal QR (Dev)
                 </button>
@@ -362,7 +381,7 @@ export const WhatsAppSettingsPanel: React.FC<{ token: string }> = ({ token }) =>
         </div>
       </div>
 
-      {/* JANELA / MODAL AUTOMÁTICA DO QR CODE (WAHA & EVOLUTION VIA SSE) */}
+      {/* JANELA / MODAL AUTOMÁTICA DO QR CODE (WAHA & EVOLUTION VIA SSE + REFRESH) */}
       {qrModalOpen && (
         <div className="modal-backdrop">
           <div className="modal-card">
@@ -390,20 +409,21 @@ export const WhatsAppSettingsPanel: React.FC<{ token: string }> = ({ token }) =>
                 <p className="muted">
                   Status: <strong>{liveStatus}</strong>
                   <br />
-                  {connection?.last_error || "Solicitando QR Code ao motor de sessão..."}
+                  {connection?.last_error || "Gerando QR Code no motor WAHA GOWS..."}
                 </p>
               </div>
             )}
 
             <div style={{ display: "flex", justifyContent: "center", gap: "0.6rem", marginTop: "0.75rem" }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => void handleDevSimulateQr("working")}
-                title="Simula a leitura no celular em ambiente de desenvolvimento"
-              >
-                <CheckCircle2 size={16} /> Simular Leitura Concluída (Dev)
-              </button>
+              {isLocalDev && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void handleDevSimulateQr("working")}
+                >
+                  <CheckCircle2 size={16} /> Simular Leitura (Dev)
+                </button>
+              )}
               <button type="button" className="btn btn-outline" onClick={() => setQrModalOpen(false)}>
                 Fechar
               </button>

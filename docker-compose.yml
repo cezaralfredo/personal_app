@@ -1,6 +1,6 @@
 services:
   # ============================================================================
-  # NÓ 1: SERVIÇOS CORE DO SAAS (Banco Nativo, Fila Redis, API Python e Frontend)
+  # CAMADA INTERNA DE DADOS & CACHE (Isolada na rede personal_app_net)
   # ============================================================================
   postgres:
     image: postgres:16-alpine
@@ -8,72 +8,41 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-personal_app}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-personal_app_dev_pwd}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-personal_app_prod_pwd}
       POSTGRES_DB: ${POSTGRES_DB:-personal_app}
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      TZ: America/Sao_Paulo
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - personal_app_pgdata:/var/lib/postgresql/data
       - ./infra/postgres/01_schema_and_rls.sql:/docker-entrypoint-initdb.d/01_schema_and_rls.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-personal_app} -d ${POSTGRES_DB:-personal_app}"]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 10s
       timeout: 5s
       retries: 5
-    deploy:
-      resources:
-        limits:
-          memory: 1G
+      start_period: 15s
+    networks:
+      - personal_app_net
 
   redis:
     image: redis:7-alpine
     container_name: personal_app_redis
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
-    ports:
-      - "6379:6379"
     volumes:
-      - redis_data:/data
+      - personal_app_redis:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
-    deploy:
-      resources:
-        limits:
-          memory: 256M
-
-  backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    container_name: personal_app_backend
-    restart: unless-stopped
-    env_file:
-      - .env.example
-    environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-personal_app}:${POSTGRES_PASSWORD:-personal_app_dev_pwd}@postgres:5432/${POSTGRES_DB:-personal_app}
-      REDIS_URL: redis://redis:6379/0
-      WAHA_BASE_URL: http://waha:3000
-      PUBLIC_BASE_URL: http://backend:8000
-    ports:
-      - "8000:8000"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    deploy:
-      resources:
-        limits:
-          memory: 512M
+    networks:
+      - personal_app_net
 
   # ============================================================================
-  # NÓ 2: MOTORES DE WHATSAPP ISOLADOS (Em produção, rode em VPS separada/VPC)
+  # MOTOR DE WHATSAPP ISOLADO (WAHA GOWS compatível com ARM64 / aarch64)
   # ============================================================================
   waha:
-    image: devlikeapro/waha:latest
+    image: ${WAHA_IMAGE:-devlikeapro/waha:gows-arm}
     container_name: personal_app_waha
     restart: unless-stopped
     environment:
@@ -81,41 +50,79 @@ services:
       WAHA_API_KEY: ${WAHA_API_KEY:-waha-internal-secret-key}
       WAHA_DASHBOARD_ENABLED: "false"
       WHATSAPP_RESTART_ALL_SESSIONS: "true"
-    ports:
-      - "127.0.0.1:3000:3000"
+      TZ: America/Sao_Paulo
     volumes:
-      - waha_sessions:/app/.sessions
-      - waha_media:/app/.media
-    deploy:
-      resources:
-        limits:
-          memory: 1G
+      - personal_app_waha_sessions:/app/.sessions
+      - personal_app_waha_media:/app/.media
+    networks:
+      - personal_app_net
 
-  # Evolution API v2 fica disponível sob profile opcional (`docker compose --profile evolution up -d`)
-  evolution:
-    profiles: ["evolution"]
-    image: atendai/evolution-api:v2.2.3
-    container_name: personal_app_evolution
+  # ============================================================================
+  # API BACKEND (FastAPI + SQLAlchemy 2.0 + Adapters Meta / WAHA / Evolution)
+  # ============================================================================
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: personal_app_backend
     restart: unless-stopped
-    environment:
-      AUTHENTICATION_API_KEY: ${EVOLUTION_GLOBAL_API_KEY:-evolution-internal-secret-key}
-      CACHE_REDIS_ENABLED: "true"
-      CACHE_REDIS_URI: redis://redis:6379/1
-    ports:
-      - "127.0.0.1:8080:8080"
-    volumes:
-      - evolution_instances:/evolution/instances
     depends_on:
+      postgres:
+        condition: service_healthy
       redis:
         condition: service_healthy
-    deploy:
-      resources:
-        limits:
-          memory: 1536M
+    environment:
+      APP_NAME: "Personal App SaaS"
+      APP_ENV: ${APP_ENV:-production}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-https://personal.anauedesign.com.br}
+      INTERNAL_BACKEND_URL: http://backend:8000
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-https://personal.anauedesign.com.br,http://personal.anauedesign.com.br}
+      SEED_ANCHOR_TENANT: ${SEED_ANCHOR_TENANT:-true}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-personal_app}:${POSTGRES_PASSWORD:-personal_app_prod_pwd}@postgres:5432/${POSTGRES_DB:-personal_app}
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change-me-in-portainer-stack-env-32chars}
+      CREDENTIALS_ENCRYPTION_KEY: ${CREDENTIALS_ENCRYPTION_KEY:-MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+      WAHA_BASE_URL: http://waha:3000
+      WAHA_API_KEY: ${WAHA_API_KEY:-waha-internal-secret-key}
+      EVOLUTION_BASE_URL: ${EVOLUTION_BASE_URL:-http://evolution-api:8080}
+      EVOLUTION_GLOBAL_API_KEY: ${EVOLUTION_GLOBAL_API_KEY:-}
+      META_WEBHOOK_VERIFY_TOKEN: ${META_WEBHOOK_VERIFY_TOKEN:-meta-verify-personal-app}
+      META_APP_SECRET: ${META_APP_SECRET:-}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      S3_BUCKET_NAME: ${S3_BUCKET_NAME:-personal-app-videos}
+      S3_PUBLIC_BASE_URL: ${S3_PUBLIC_BASE_URL:-https://personal.anauedesign.com.br}
+      TZ: America/Sao_Paulo
+    networks:
+      - personal_app_net
+
+  # ============================================================================
+  # FRONTEND PWA + REVERSE PROXY INTERNO SSE (Exposto na rede do Nginx Proxy Manager)
+  # ============================================================================
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: personal_app_web
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${WEB_HOST_PORT:-3090}:80"
+    networks:
+      - personal_app_net
+      - nginx-proxy_default
 
 volumes:
-  postgres_data:
-  redis_data:
-  waha_sessions:
-  waha_media:
-  evolution_instances:
+  personal_app_pgdata:
+  personal_app_redis:
+  personal_app_waha_sessions:
+  personal_app_waha_media:
+
+networks:
+  personal_app_net:
+    driver: bridge
+  nginx-proxy_default:
+    external: true
+    name: ${NPM_NETWORK:-nginx-proxy_default}

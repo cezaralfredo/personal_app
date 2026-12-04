@@ -42,14 +42,6 @@ def resolve_provider(connection: WhatsAppConnection) -> WhatsAppProvider:
 
 
 class WhatsAppService:
-    """
-    Orquestrador central multi-tenant do WhatsApp:
-    - Isola credenciais criptografadas e sessões por `tenant_id`
-    - Abstrai envio (Meta Cloud API, WAHA GOWS ou Evolution API)
-    - Publica atualizações de QR Code e status via SSE (`qr_stream_hub`)
-    - Garante idempotência de webhooks no PostgreSQL
-    """
-
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
         self.settings = get_settings()
@@ -95,7 +87,11 @@ class WhatsAppService:
         return conn
 
     def _webhook_url_for(self, provider: str) -> str:
-        base = self.settings.public_base_url.rstrip("/")
+        # Quando WAHA/Evolution rodam na mesma rede Docker privada, usa o endereço interno direto
+        if provider in ("waha", "evolution") and self.settings.internal_backend_url:
+            base = self.settings.internal_backend_url.rstrip("/")
+        else:
+            base = self.settings.public_base_url.rstrip("/")
         prefix = self.settings.api_v1_prefix.rstrip("/")
         return f"{base}{prefix}/whatsapp/webhooks/{provider}"
 
@@ -131,6 +127,31 @@ class WhatsAppService:
                 "error": conn.last_error,
             },
         )
+        return conn
+
+    async def refresh_live_qr(self, tenant_id: str) -> WhatsAppConnection | None:
+        conn = await self.get_connection(tenant_id)
+        if conn is None:
+            return None
+        adapter = resolve_provider(conn)
+        if isinstance(adapter, WahaProvider) and conn.status in ("connecting", "scan_qr_code"):
+            live = await adapter.get_live_status(conn.session_name)
+            conn.status = live.status
+            conn.last_qr_base64 = live.qr_base64
+            if live.display_phone:
+                conn.display_phone = live.display_phone
+            if live.status == "working":
+                conn.last_connected_at = datetime.now(timezone.utc)
+                conn.last_qr_base64 = None
+            await self.db.commit()
+            await self.db.refresh(conn)
+        elif conn.provider == "evolution" and conn.status in ("connecting", "scan_qr_code"):
+            qr_b64 = await adapter.fetch_qr_code(conn.session_name)
+            if qr_b64:
+                conn.status = "scan_qr_code"
+                conn.last_qr_base64 = qr_b64
+                await self.db.commit()
+                await self.db.refresh(conn)
         return conn
 
     async def send_notification(
@@ -212,7 +233,7 @@ class WhatsAppService:
             )
             return {"processed": True, "status": conn.status}
 
-        if event == "message" and not data.get("fromMe", False):
+        if event in ("message", "message.any") and not data.get("fromMe", False):
             msg_id = str(data.get("id") or "")
             sender = str(data.get("from") or "").split("@")[0]
             body = str(data.get("body") or "")
@@ -322,5 +343,4 @@ class WhatsAppService:
         try:
             await self.db.commit()
         except IntegrityError:
-            # Duplicata de webhook descartada por `uq_whatsapp_msg_idempotency`
             await self.db.rollback()

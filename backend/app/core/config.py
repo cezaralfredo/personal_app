@@ -13,7 +13,9 @@ class Settings(BaseSettings):
     app_env: str = "development"
     api_v1_prefix: str = "/api/v1"
     public_base_url: str = "http://localhost:8000"
+    internal_backend_url: str = ""
     frontend_origin: str = "http://localhost:5173"
+    seed_anchor_tenant: bool = True
 
     jwt_secret_key: str = "dev-jwt-secret-key-change-in-production-32chars"
     jwt_algorithm: str = "HS256"

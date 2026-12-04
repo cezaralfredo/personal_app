@@ -15,7 +15,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-    if settings.app_env == "development":
+    if settings.seed_anchor_tenant:
         async with AsyncSessionLocal() as session:
             await seed_demo_anchor_tenant(session)
     yield
@@ -34,9 +34,15 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    allowed_origins = [
+        o.strip()
+        for o in settings.frontend_origin.split(",")
+        if o.strip()
+    ] + ["http://localhost:5173", "http://127.0.0.1:5173"]
+
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[settings.frontend_origin, "http://localhost:5173", "http://127.0.0.1:5173"],
+        allow_origins=list(dict.fromkeys(allowed_origins)),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

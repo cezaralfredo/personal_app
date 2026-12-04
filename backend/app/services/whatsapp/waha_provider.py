@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any
 
 import httpx
@@ -21,9 +22,9 @@ WAHA_STATUS_MAP = {
 
 class WahaProvider(WhatsAppProvider):
     """
-    Integração com WAHA (WhatsApp HTTP API) otimizada para engine `GOWS` (Go/Whatsmeow).
-    Busca o QR Code via `GET /api/{session}/auth/qr` (`Accept: application/json`) para
-    exibição automática no modal da própria plataforma sem expor o painel do WAHA.
+    Integração com WAHA (v2026+) otimizada para engine `GOWS` (Go/Whatsmeow).
+    Cria/inicia sessões isoladas por tenant (`POST /api/sessions`) e busca o QR Code via
+    `GET /api/{session}/auth/qr` (`Accept: application/json`) para exibição automática no modal.
     """
 
     provider_name = "waha"
@@ -40,9 +41,10 @@ class WahaProvider(WhatsAppProvider):
         return headers
 
     async def start_or_connect_session(self, session_name: str, webhook_url: str) -> ProviderSessionResult:
-        start_url = f"{self.base_url}/api/sessions/start"
-        payload: dict[str, Any] = {
+        sessions_url = f"{self.base_url}/api/sessions"
+        create_payload: dict[str, Any] = {
             "name": session_name,
+            "start": True,
             "config": {
                 "webhooks": [
                     {
@@ -53,10 +55,20 @@ class WahaProvider(WhatsAppProvider):
             },
         }
         try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
-                resp = await client.post(start_url, headers=self._headers(), json=payload)
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                resp = await client.post(sessions_url, headers=self._headers(), json=create_payload)
+
                 if resp.status_code not in (200, 201):
-                    # Se a sessão já estiver iniciada, consultamos o status atual
+                    # Sessão já existe: atualiza config/inicia e consulta estado atual
+                    await client.put(
+                        f"{self.base_url}/api/sessions/{session_name}",
+                        headers=self._headers(),
+                        json={"name": session_name, "config": create_payload["config"]},
+                    )
+                    await client.post(
+                        f"{self.base_url}/api/sessions/{session_name}/start",
+                        headers=self._headers(),
+                    )
                     status_resp = await client.get(
                         f"{self.base_url}/api/sessions/{session_name}",
                         headers=self._headers(),
@@ -71,6 +83,19 @@ class WahaProvider(WhatsAppProvider):
                     data = resp.json() if resp.content else {}
 
                 raw_status = str(data.get("status", "STARTING")).upper()
+                # Aguarda brevemente caso o GOWS ainda esteja em STARTING gerando o primeiro QR Code
+                for _ in range(4):
+                    if raw_status != "STARTING":
+                        break
+                    await asyncio.sleep(0.8)
+                    poll_resp = await client.get(
+                        f"{self.base_url}/api/sessions/{session_name}",
+                        headers=self._headers(),
+                    )
+                    if poll_resp.status_code == 200:
+                        data = poll_resp.json()
+                        raw_status = str(data.get("status", "STARTING")).upper()
+
                 mapped_status = WAHA_STATUS_MAP.get(raw_status, "connecting")
                 qr_data_uri = None
                 if mapped_status == "scan_qr_code":
@@ -90,6 +115,25 @@ class WahaProvider(WhatsAppProvider):
                 status="failed",
                 error=f"Servidor WAHA ({self.base_url}) inacessível: {exc}",
             )
+
+    async def get_live_status(self, session_name: str) -> ProviderSessionResult:
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.get(
+                    f"{self.base_url}/api/sessions/{session_name}",
+                    headers=self._headers(),
+                )
+                if resp.status_code != 200:
+                    return ProviderSessionResult(status="disconnected")
+                data = resp.json()
+                raw_status = str(data.get("status", "STOPPED")).upper()
+                mapped = WAHA_STATUS_MAP.get(raw_status, "connecting")
+                qr_uri = await self.fetch_qr_code(session_name) if mapped == "scan_qr_code" else None
+                me = data.get("me") or {}
+                display_phone = me.get("id", "").split("@")[0] if isinstance(me, dict) and me.get("id") else None
+                return ProviderSessionResult(status=mapped, qr_base64=qr_uri, display_phone=display_phone, raw=data)
+        except httpx.HTTPError as exc:
+            return ProviderSessionResult(status="failed", error=str(exc))
 
     async def fetch_qr_code(self, session_name: str) -> str | None:
         qr_url = f"{self.base_url}/api/{session_name}/auth/qr"
