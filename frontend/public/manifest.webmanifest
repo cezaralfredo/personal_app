@@ -1,0 +1,9 @@
+{
+  "name": "Personal App — Treinos & Acompanhamento",
+  "short_name": "PersonalApp",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#10b981",
+  "description": "Fichas de treino com vídeo, acompanhamento online, agenda e integração WhatsApp."
+}
