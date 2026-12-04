@@ -38,6 +38,8 @@ class QrStreamHub:
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=32)
         self._subscribers[tenant_id].add(queue)
         try:
+            # Padding inicial padrão SSE (2KB) para forçar flush imediato em proxies reversos em cadeia (NPM/Cloudflare)
+            yield ":" + (" " * 2048) + "\n\n"
             if initial_state is not None:
                 yield f"event: whatsapp_state\ndata: {json.dumps(initial_state)}\n\n"
 
