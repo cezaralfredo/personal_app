@@ -93,7 +93,10 @@ services:
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
       S3_BUCKET_NAME: ${S3_BUCKET_NAME:-personal-app-videos}
       S3_PUBLIC_BASE_URL: ${S3_PUBLIC_BASE_URL:-https://personal.anauedesign.com.br}
+      UPLOADS_DIR: /app/uploads
       TZ: America/Sao_Paulo
+    volumes:
+      - personal_app_uploads:/app/uploads
     networks:
       - personal_app_net
 
@@ -119,6 +122,7 @@ volumes:
   personal_app_redis:
   personal_app_waha_sessions:
   personal_app_waha_media:
+  personal_app_uploads:
 
 networks:
   personal_app_net:

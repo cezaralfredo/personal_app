@@ -26,9 +26,11 @@ export async function apiRequest<T>(
   token?: string | null
 ): Promise<T> {
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
     ...((options.headers as Record<string, string>) || {}),
   };
+  if (!(options.body instanceof FormData) && !headers["Content-Type"]) {
+    headers["Content-Type"] = "application/json";
+  }
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
@@ -47,6 +49,19 @@ export async function apiRequest<T>(
     throw new Error(data.detail || `Erro HTTP ${response.status}`);
   }
   return data as T;
+}
+
+export async function uploadVideoFile(
+  file: File,
+  token: string
+): Promise<{ video_url: string; video_provider: string }> {
+  const formData = new FormData();
+  formData.append("file", file);
+  return apiRequest<{ video_url: string; video_provider: string }>(
+    "/exercises/upload-video",
+    { method: "POST", body: formData },
+    token
+  );
 }
 
 export function getWhatsAppQrStreamUrl(token: string): string {

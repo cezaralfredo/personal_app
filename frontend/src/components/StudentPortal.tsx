@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { Calendar, CheckCircle2, Clock, Dumbbell, FileText, PlayCircle } from "lucide-react";
+import { Calendar, CheckCircle2, Clock, Dumbbell, FileText } from "lucide-react";
 import { apiRequest } from "../api";
+import { VideoPlayerPreview } from "./VideoLibraryPage";
 
 interface WorkoutPlan {
   id: string;
@@ -44,6 +45,13 @@ interface SharedNote {
   content: string;
   category: string;
 }
+
+const STUDENT_STATUS_LABELS: Record<string, string> = {
+  scheduled: "Confirmado",
+  completed: "Concluído",
+  cancelled: "Cancelado",
+  reschedule_requested: "Aguardando remarcação",
+};
 
 export const StudentPortal: React.FC<{ token: string }> = ({ token }) => {
   const [plans, setPlans] = useState<WorkoutPlan[]>([]);
@@ -110,7 +118,7 @@ export const StudentPortal: React.FC<{ token: string }> = ({ token }) => {
     );
     setFeedback("");
     setPainReport("");
-    setBanner("Treino concluído! Seu personal já recebeu os dados do acompanhamento online.");
+    setBanner("Parabéns! Seu treino foi concluído e enviado para o acompanhamento do seu personal.");
   };
 
   const handleRequestReschedule = async (e: React.FormEvent) => {
@@ -130,7 +138,7 @@ export const StudentPortal: React.FC<{ token: string }> = ({ token }) => {
     setRescheduleApptId(null);
     setRescheduleReason("");
     setRescheduleSuggested("");
-    setBanner("Solicitação enviada ao seu personal para definir o novo horário!");
+    setBanner("Pedido enviado! Seu personal entrará em contato para confirmar o novo horário.");
     await loadStudentData();
   };
 
@@ -155,10 +163,10 @@ export const StudentPortal: React.FC<{ token: string }> = ({ token }) => {
           }}
         >
           <strong>
-            <Clock size={16} style={{ verticalAlign: "middle" }} /> Tempo de descanso ativo: {restCountdown}s
+            <Clock size={16} style={{ verticalAlign: "middle" }} /> Descanso em andamento: {restCountdown}s
           </strong>
-          <button className="btn btn-outline" onClick={() => setRestCountdown(0)}>
-            Pular
+          <button className="btn btn-outline btn-sm" onClick={() => setRestCountdown(0)}>
+            Pular descanso
           </button>
         </div>
       )}
@@ -169,7 +177,7 @@ export const StudentPortal: React.FC<{ token: string }> = ({ token }) => {
             <Dumbbell size={18} style={{ verticalAlign: "middle" }} /> Minha Ficha de Treino
           </h3>
           {!activePlan ? (
-            <p className="muted">Seu personal ainda não publicou uma ficha ativa.</p>
+            <p className="muted">Seu personal ainda não liberou uma ficha ativa para você.</p>
           ) : (
             <>
               <p style={{ marginTop: 0 }}>
@@ -193,19 +201,19 @@ export const StudentPortal: React.FC<{ token: string }> = ({ token }) => {
                 <div
                   key={item.id}
                   style={{
-                    padding: "0.9rem",
+                    padding: "0.95rem",
                     background: "#0f172a",
                     borderRadius: "0.65rem",
                     border: "1px solid var(--border)",
                     marginBottom: "0.85rem",
                   }}
                 >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.4rem" }}>
                     <strong>
                       {idx + 1}. {item.exercise.name}
                     </strong>
                     <span className="badge badge-success">
-                      {item.sets}x {item.reps} {item.target_load_kg ? `· ${item.target_load_kg}kg` : ""}
+                      {item.sets} séries de {item.reps} {item.target_load_kg ? `· ${item.target_load_kg} kg` : ""}
                     </span>
                   </div>
 
@@ -215,65 +223,50 @@ export const StudentPortal: React.FC<{ token: string }> = ({ token }) => {
                     </p>
                   )}
                   {item.technique_notes && (
-                    <p style={{ fontSize: "0.83rem", color: "#34d399", margin: "0.3rem 0" }}>
+                    <p style={{ fontSize: "0.84rem", color: "#34d399", margin: "0.3rem 0" }}>
                       Dica do Personal: {item.technique_notes}
                     </p>
                   )}
 
-                  {item.exercise.video_url && item.exercise.video_url.includes("youtube.com/embed") ? (
-                    <iframe
-                      className="video-embed"
-                      src={item.exercise.video_url}
-                      title={item.exercise.name}
-                      allowFullScreen
-                    />
-                  ) : item.exercise.video_url ? (
-                    <a
-                      href={item.exercise.video_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="btn btn-outline"
-                      style={{ marginTop: "0.5rem" }}
-                    >
-                      <PlayCircle size={15} /> Assistir Vídeo da Execução
-                    </a>
-                  ) : null}
+                  {item.exercise.video_url && (
+                    <VideoPlayerPreview videoUrl={item.exercise.video_url} title={item.exercise.name} />
+                  )}
 
                   <div style={{ marginTop: "0.65rem" }}>
-                    <button className="btn btn-outline" onClick={() => setRestCountdown(item.rest_seconds)}>
-                      <Clock size={14} /> Iniciar Descanso ({item.rest_seconds}s)
+                    <button className="btn btn-outline btn-sm" onClick={() => setRestCountdown(item.rest_seconds)}>
+                      <Clock size={14} /> Contar Descanso ({item.rest_seconds}s)
                     </button>
                   </div>
                 </div>
               ))}
 
               <hr style={{ borderColor: "var(--border)", margin: "1rem 0" }} />
-              <h4>Registrar Conclusão (Acompanhamento Online)</h4>
+              <h4>Finalizar Treino de Hoje</h4>
               <form onSubmit={handleFinishWorkout}>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.6rem" }}>
                   <div className="field">
-                    <label>Esforço (RPE 1 a 10)</label>
+                    <label>Quão pesado foi o treino? (1 = leve, 10 = máximo)</label>
                     <input type="number" min={1} max={10} value={rpe} onChange={(e) => setRpe(Number(e.target.value))} />
                   </div>
                   <div className="field">
-                    <label>Duração (minutos)</label>
+                    <label>Tempo de treino (minutos)</label>
                     <input type="number" value={duration} onChange={(e) => setDuration(Number(e.target.value))} />
                   </div>
                 </div>
                 <div className="field">
-                  <label>Como foi o treino?</label>
+                  <label>Quer deixar algum comentário para seu personal?</label>
                   <input
                     value={feedback}
                     onChange={(e) => setFeedback(e.target.value)}
-                    placeholder="Ex.: Consegui manter boa execução em todas as séries"
+                    placeholder="Ex.: Treino rendeu muito bem hoje!"
                   />
                 </div>
                 <div className="field">
-                  <label>Sentiu algum desconforto ou dor? (opcional)</label>
+                  <label>Sentiu alguma dor ou incômodo? (opcional)</label>
                   <input value={painReport} onChange={(e) => setPainReport(e.target.value)} />
                 </div>
                 <button type="submit" className="btn btn-primary">
-                  <CheckCircle2 size={16} /> Concluir Treino e Enviar ao Personal
+                  <CheckCircle2 size={16} /> Concluir e Avisar meu Personal
                 </button>
               </form>
             </>
@@ -286,13 +279,13 @@ export const StudentPortal: React.FC<{ token: string }> = ({ token }) => {
               <Calendar size={18} style={{ verticalAlign: "middle" }} /> Meus Próximos Horários
             </h3>
             {appointments.length === 0 ? (
-              <p className="muted">Nenhum horário presencial/online agendado no momento.</p>
+              <p className="muted">Nenhuma aula agendada no momento.</p>
             ) : (
               appointments.map((a) => (
                 <div
                   key={a.id}
                   style={{
-                    padding: "0.75rem",
+                    padding: "0.8rem",
                     background: "#0f172a",
                     borderRadius: "0.55rem",
                     marginBottom: "0.6rem",
@@ -302,15 +295,16 @@ export const StudentPortal: React.FC<{ token: string }> = ({ token }) => {
                     <strong>{new Date(a.starts_at).toLocaleString("pt-BR")}</strong>
                   </div>
                   <div className="muted">
-                    {a.location_or_link || "Horário confirmado"} — Status: <strong>{a.status}</strong>
+                    {a.location_or_link || "Aula agendada"} —{" "}
+                    <strong>{STUDENT_STATUS_LABELS[a.status] || a.status}</strong>
                   </div>
                   {a.status === "scheduled" && (
                     <button
-                      className="btn btn-outline"
-                      style={{ marginTop: "0.5rem", fontSize: "0.82rem", padding: "0.35rem 0.7rem" }}
+                      className="btn btn-outline btn-sm"
+                      style={{ marginTop: "0.5rem" }}
                       onClick={() => setRescheduleApptId(a.id)}
                     >
-                      Preciso remarcar com o personal
+                      Preciso pedir remarcação
                     </button>
                   )}
                 </div>
@@ -320,13 +314,13 @@ export const StudentPortal: React.FC<{ token: string }> = ({ token }) => {
 
           <div className="card">
             <h3>
-              <FileText size={18} style={{ verticalAlign: "middle" }} /> Orientações & Avisos do Personal
+              <FileText size={18} style={{ verticalAlign: "middle" }} /> Avisos e Dicas do Personal
             </h3>
             {notes.length === 0 ? (
-              <p className="muted">Nenhuma orientação compartilhada no momento.</p>
+              <p className="muted">Nenhum aviso publicado no momento.</p>
             ) : (
               notes.map((n) => (
-                <div key={n.id} style={{ padding: "0.75rem", background: "#0f172a", borderRadius: "0.55rem", marginBottom: "0.6rem" }}>
+                <div key={n.id} style={{ padding: "0.8rem", background: "#0f172a", borderRadius: "0.55rem", marginBottom: "0.6rem" }}>
                   <strong>{n.title}</strong>
                   <p style={{ margin: "0.35rem 0 0 0", fontSize: "0.88rem" }}>{n.content}</p>
                 </div>
@@ -339,26 +333,26 @@ export const StudentPortal: React.FC<{ token: string }> = ({ token }) => {
       {rescheduleApptId && (
         <div className="modal-backdrop">
           <div className="modal-card" style={{ textAlign: "left" }}>
-            <h3>Solicitar Remarcação ao Personal</h3>
+            <h3>Pedir Remarcação ao Personal</h3>
             <p className="muted">
-              Seu personal receberá este aviso e confirmará o novo agendamento diretamente com você.
+              Explique o motivo e sugira um novo horário. Seu personal confirmará com você o novo agendamento.
             </p>
             <form onSubmit={handleRequestReschedule}>
               <div className="field">
-                <label>Motivo</label>
+                <label>Por que precisa remarcar?</label>
                 <input
                   required
                   value={rescheduleReason}
                   onChange={(e) => setRescheduleReason(e.target.value)}
-                  placeholder="Ex.: Compromisso médico neste horário"
+                  placeholder="Ex.: Surgiu uma consulta médica neste horário"
                 />
               </div>
               <div className="field">
-                <label>Sugestão de dia/horário</label>
+                <label>Qual outro dia/horário fica bom para você?</label>
                 <input
                   value={rescheduleSuggested}
                   onChange={(e) => setRescheduleSuggested(e.target.value)}
-                  placeholder="Ex.: Quinta às 08h ou Sexta às 07h"
+                  placeholder="Ex.: Quinta às 8h ou Sexta às 7h"
                 />
               </div>
               <div style={{ display: "flex", gap: "0.6rem", justifyContent: "flex-end" }}>
@@ -366,7 +360,7 @@ export const StudentPortal: React.FC<{ token: string }> = ({ token }) => {
                   Cancelar
                 </button>
                 <button type="submit" className="btn btn-primary">
-                  Enviar ao Personal
+                  Enviar Pedido
                 </button>
               </div>
             </form>

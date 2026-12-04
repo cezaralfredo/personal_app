@@ -86,7 +86,17 @@ class ExerciseCreate(BaseModel):
     equipment: str | None = None
     instructions: str | None = None
     video_url: str | None = None
-    video_provider: Literal["r2_upload", "youtube", "vimeo", "external"] = "r2_upload"
+    video_provider: Literal["r2_upload", "youtube", "vimeo", "external"] = "youtube"
+    thumbnail_url: str | None = None
+
+
+class ExerciseUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=160)
+    muscle_group: str | None = Field(default=None, min_length=2, max_length=80)
+    equipment: str | None = None
+    instructions: str | None = None
+    video_url: str | None = None
+    video_provider: Literal["r2_upload", "youtube", "vimeo", "external"] | None = None
     thumbnail_url: str | None = None
 
 
@@ -141,6 +151,30 @@ class WorkoutPlanCreate(BaseModel):
     valid_until: date | None = None
     notify_whatsapp: bool = False
     days: list[WorkoutDayCreate] = Field(default_factory=list)
+
+
+class WorkoutPlanUpdate(BaseModel):
+    student_id: str | None = None
+    title: str | None = Field(default=None, min_length=2, max_length=160)
+    goal: str | None = None
+    notes: str | None = None
+    is_active: bool | None = None
+
+
+class WorkoutDayUpdate(BaseModel):
+    code: str | None = Field(default=None, min_length=1, max_length=10)
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    sort_order: int | None = None
+
+
+class WorkoutItemUpdate(BaseModel):
+    exercise_id: str | None = None
+    sort_order: int | None = None
+    sets: int | None = Field(default=None, ge=1, le=20)
+    reps: str | None = None
+    target_load_kg: float | None = None
+    rest_seconds: int | None = Field(default=None, ge=0, le=600)
+    technique_notes: str | None = None
 
 
 class WorkoutItemOut(BaseModel):

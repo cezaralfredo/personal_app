@@ -301,3 +301,120 @@ async def test_whatsapp_waha_and_evolution_qr_webhooks_and_idempotency(client: A
     logs = await client.get("/api/v1/whatsapp/logs", headers=headers)
     assert len(logs.json()) == 1
     assert logs.json()[0]["provider_message_id"] == "waha_msg_unique_001"
+
+
+@pytest.mark.asyncio
+async def test_video_library_crud_and_existing_workout_plan_item_editing(client: AsyncClient):
+    reg = await client.post(
+        "/api/v1/auth/register-tenant",
+        json={
+            "tenant_name": "Daniel Studio Edit",
+            "tenant_slug": "daniel-edit",
+            "trainer_name": "Daniel",
+            "trainer_email": "daniel-edit@teste.com",
+            "trainer_password": "password123",
+        },
+    )
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+    # 1. Cadastra vídeo com link comum do YouTube (deve converter automaticamente para /embed/)
+    ex1_res = await client.post(
+        "/api/v1/exercises",
+        headers=headers,
+        json={
+            "name": "Rosca Direta Barra",
+            "muscle_group": "Bíceps",
+            "video_url": "https://www.youtube.com/watch?v=kwG2ipFRgfo",
+        },
+    )
+    assert ex1_res.status_code == 201
+    ex1 = ex1_res.json()
+    assert ex1["video_url"] == "https://www.youtube.com/embed/kwG2ipFRgfo"
+    assert ex1["video_provider"] == "youtube"
+
+    # 2. Upload direto de arquivo de vídeo (.mp4) + atualização de vídeo existente
+    up_res = await client.post(
+        "/api/v1/exercises/upload-video",
+        headers=headers,
+        files={"file": ("execucao_rosca.mp4", b"fake-mp4-video-bytes", "video/mp4")},
+    )
+    assert up_res.status_code == 200
+    uploaded_url = up_res.json()["video_url"]
+    assert uploaded_url.startswith("/uploads/")
+
+    upd_ex = await client.put(
+        f"/api/v1/exercises/{ex1['id']}",
+        headers=headers,
+        json={"name": "Rosca Direta Barra W", "video_url": uploaded_url},
+    )
+    assert upd_ex.status_code == 200
+    assert upd_ex.json()["name"] == "Rosca Direta Barra W"
+    assert upd_ex.json()["video_url"] == uploaded_url
+
+    ex2_res = await client.post(
+        "/api/v1/exercises",
+        headers=headers,
+        json={"name": "Tríceps Pulley", "muscle_group": "Tríceps", "video_url": "https://youtu.be/2-LAMcpzODU"},
+    )
+    ex2 = ex2_res.json()
+    assert ex2["video_url"] == "https://www.youtube.com/embed/2-LAMcpzODU"
+
+    # 3. Cria uma ficha e edita dados gerais, adiciona divisão, adiciona/altera/remove exercícios
+    plan_res = await client.post(
+        "/api/v1/workout-plans",
+        headers=headers,
+        json={
+            "title": "Ficha Braços Inicial",
+            "days": [{"code": "A", "name": "Treino A", "items": []}],
+        },
+    )
+    assert plan_res.status_code == 201
+    plan = plan_res.json()
+    day_a_id = plan["days"][0]["id"]
+
+    # Atualiza título da ficha existente
+    upd_plan = await client.put(
+        f"/api/v1/workout-plans/{plan['id']}",
+        headers=headers,
+        json={"title": "Ficha Braços Avançada", "goal": "Hipertrofia"},
+    )
+    assert upd_plan.status_code == 200
+    assert upd_plan.json()["title"] == "Ficha Braços Avançada"
+
+    # Adiciona 2 exercícios na ficha existente
+    item1_res = await client.post(
+        f"/api/v1/workout-days/{day_a_id}/items",
+        headers=headers,
+        json={"exercise_id": ex1["id"], "sets": 3, "reps": "12", "target_load_kg": 20, "rest_seconds": 60},
+    )
+    assert item1_res.status_code == 201
+    item1_id = item1_res.json()["id"]
+
+    item2_res = await client.post(
+        f"/api/v1/workout-days/{day_a_id}/items",
+        headers=headers,
+        json={"exercise_id": ex2["id"], "sets": 4, "reps": "10-12", "rest_seconds": 60},
+    )
+    assert item2_res.status_code == 201
+    item2_id = item2_res.json()["id"]
+
+    # Altera séries, carga e repetições de um exercício existente da ficha
+    upd_item = await client.put(
+        f"/api/v1/workout-items/{item1_id}",
+        headers=headers,
+        json={"sets": 4, "reps": "8-10", "target_load_kg": 25, "technique_notes": "Controle excêntrico"},
+    )
+    assert upd_item.status_code == 200
+    assert upd_item.json()["sets"] == 4
+    assert upd_item.json()["target_load_kg"] == 25.0
+
+    # Deleta o segundo exercício da ficha existente
+    del_item = await client.delete(f"/api/v1/workout-items/{item2_id}", headers=headers)
+    assert del_item.status_code == 204
+
+    # Exclui o exercício ex1 da Biblioteca de Vídeos (mesmo vinculado à ficha, deve limpar o vínculo sem erro)
+    del_ex = await client.delete(f"/api/v1/exercises/{ex1['id']}", headers=headers)
+    assert del_ex.status_code == 204
+
+    remaining_exercises = await client.get("/api/v1/exercises", headers=headers)
+    assert [e["id"] for e in remaining_exercises.json()] == [ex2["id"]]

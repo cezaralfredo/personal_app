@@ -3,16 +3,19 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from app.api.v1 import appointments, auth, notes, students, whatsapp, workouts
 from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal, Base, engine
 from app.services.seed import seed_demo_anchor_tenant
+from app.services.storage import UPLOADS_ROOT
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
+    UPLOADS_ROOT.mkdir(parents=True, exist_ok=True)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     if settings.seed_anchor_tenant:
@@ -23,13 +26,14 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    UPLOADS_ROOT.mkdir(parents=True, exist_ok=True)
+
     app = FastAPI(
         title=settings.app_name,
-        version="0.1.0",
+        version="0.2.0",
         description=(
-            "Plataforma SaaS Multi-Tenant para Personal Trainers: Fichas com vídeos, "
-            "acompanhamento online, agendamento controlado pelo personal, anotações e "
-            "central WhatsApp multi-provedor (Meta Oficial, WAHA GOWS e Evolution API)."
+            "Plataforma SaaS Multi-Tenant para Personal Trainers: Fichas editáveis, biblioteca de vídeos, "
+            "acompanhamento online, agendamento controlado pelo personal, anotações e WhatsApp multi-provedor."
         ),
         lifespan=lifespan,
     )
@@ -47,6 +51,8 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    app.mount("/uploads", StaticFiles(directory=str(UPLOADS_ROOT)), name="uploads")
 
     prefix = settings.api_v1_prefix
     app.include_router(auth.router, prefix=prefix)

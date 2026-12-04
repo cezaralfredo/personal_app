@@ -34,6 +34,7 @@ export const WhatsAppSettingsPanel: React.FC<{ token: string }> = ({ token }) =>
   const [metaToken, setMetaToken] = useState("");
   const [customBaseUrl, setCustomBaseUrl] = useState("");
   const [customApiKey, setCustomApiKey] = useState("");
+  const [showAdvancedServer, setShowAdvancedServer] = useState(false);
 
   const [connection, setConnection] = useState<WhatsAppConnection | null>(null);
   const [logs, setLogs] = useState<MessageLog[]>([]);
@@ -43,7 +44,7 @@ export const WhatsAppSettingsPanel: React.FC<{ token: string }> = ({ token }) =>
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const [testPhone, setTestPhone] = useState("+5511988880002");
-  const [testMessage, setTestMessage] = useState("Olá! Lembrete do seu treino agendado para amanhã.");
+  const [testMessage, setTestMessage] = useState("Olá! Passando para lembrar do seu treino de amanhã.");
 
   const loadConfigAndLogs = async () => {
     try {
@@ -66,7 +67,6 @@ export const WhatsAppSettingsPanel: React.FC<{ token: string }> = ({ token }) =>
     void loadConfigAndLogs();
   }, [token]);
 
-  // Escuta SSE em tempo real + fallback de atualização automática a cada 3s enquanto o modal estiver aberto
   useEffect(() => {
     if (!qrModalOpen) return;
 
@@ -78,7 +78,7 @@ export const WhatsAppSettingsPanel: React.FC<{ token: string }> = ({ token }) =>
         if (data.qr_base64) setLiveQr(data.qr_base64);
 
         if (data.status === "working") {
-          setStatusMessage("WhatsApp conectado automaticamente com sucesso!");
+          setStatusMessage("Seu WhatsApp foi conectado com sucesso!");
           setQrModalOpen(false);
           void loadConfigAndLogs();
         }
@@ -95,7 +95,7 @@ export const WhatsAppSettingsPanel: React.FC<{ token: string }> = ({ token }) =>
           setLiveStatus(fresh.status);
           if (fresh.last_qr_base64) setLiveQr(fresh.last_qr_base64);
           if (fresh.status === "working") {
-            setStatusMessage("WhatsApp conectado automaticamente com sucesso!");
+            setStatusMessage("Seu WhatsApp foi conectado com sucesso!");
             setQrModalOpen(false);
             void loadConfigAndLogs();
           }
@@ -186,8 +186,8 @@ export const WhatsAppSettingsPanel: React.FC<{ token: string }> = ({ token }) =>
       );
       setStatusMessage(
         res.ok
-          ? "Mensagem enviada com sucesso!"
-          : "Conecte o WhatsApp primeiro (status Conectado) antes de disparar mensagens."
+          ? "Mensagem de teste enviada!"
+          : "Conecte o seu WhatsApp primeiro antes de enviar uma mensagem de teste."
       );
       await loadConfigAndLogs();
     } catch (err) {
@@ -199,53 +199,55 @@ export const WhatsAppSettingsPanel: React.FC<{ token: string }> = ({ token }) =>
     if (st === "working") {
       return (
         <span className="badge badge-success">
-          <CheckCircle2 size={14} /> Conectado (Ativo)
+          <CheckCircle2 size={14} /> WhatsApp Conectado
         </span>
       );
     }
     if (st === "scan_qr_code" || st === "connecting") {
       return (
         <span className="badge badge-warning">
-          <QrCode size={14} /> Aguardando leitura do QR Code
+          <QrCode size={14} /> Aguardando ler o QR Code
         </span>
       );
     }
     return (
       <span className="badge badge-danger">
-        <WifiOff size={14} /> Desconectado
+        <WifiOff size={14} /> Não conectado
       </span>
     );
   };
 
   return (
     <div>
+      <div className="page-header">
+        <div>
+          <h2>Conexão com o WhatsApp</h2>
+          <p>
+            Conecte o seu WhatsApp para enviar avisos automáticos de nova ficha, lembretes de aula e receber pedidos de
+            remarcação dos alunos.
+          </p>
+        </div>
+        {renderStatusBadge(connection?.status || "disconnected")}
+      </div>
+
       <div className="grid-2">
         <div className="card">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
-            <h3 style={{ margin: 0 }}>Conexão do WhatsApp do Personal</h3>
-            {renderStatusBadge(connection?.status || "disconnected")}
-          </div>
-
-          <p className="muted" style={{ marginTop: 0 }}>
-            Escolha entre a <strong>API Oficial da Meta</strong> (máxima robustez, Coexistence e zero bloqueio) ou
-            conexão rápida por <strong>QR Code na tela</strong> via <strong>WAHA (GOWS)</strong> ou{" "}
-            <strong>Evolution API</strong>.
-          </p>
+          <h3>Como você prefere conectar?</h3>
 
           <form onSubmit={handleSaveAndConnect}>
             <div className="field">
-              <label>Motor de Conexão</label>
+              <label>Modo de Conexão</label>
               <select value={provider} onChange={(e) => setProvider(e.target.value as typeof provider)}>
-                <option value="meta_official">1. Oficial da Meta (WhatsApp Cloud API — Recomendado Pro)</option>
-                <option value="waha">2. WAHA (Engine GOWS — Abre QR Code automático na tela)</option>
-                <option value="evolution">3. Evolution API v2 (Abre QR Code automático na tela)</option>
+                <option value="waha">Conectar por QR Code na Tela (WAHA — Rápido e prático)</option>
+                <option value="meta_official">WhatsApp Oficial da Meta (Para contas comerciais verificadas)</option>
+                <option value="evolution">Conectar via Evolution API (QR Code na Tela)</option>
               </select>
             </div>
 
             <div className="field">
-              <label>Número de Exibição do Personal (opcional)</label>
+              <label>Seu número de WhatsApp com DDD (opcional)</label>
               <input
-                placeholder="+55 11 99999-0001"
+                placeholder="Ex.: 11 99999-0001"
                 value={displayPhone}
                 onChange={(e) => setDisplayPhone(e.target.value)}
               />
@@ -254,64 +256,63 @@ export const WhatsAppSettingsPanel: React.FC<{ token: string }> = ({ token }) =>
             {provider === "meta_official" ? (
               <>
                 <div className="field">
-                  <label>Meta Phone Number ID</label>
+                  <label>Identificador do Número na Meta (Phone Number ID)</label>
                   <input
                     required
-                    placeholder="Ex.: 105928391029381"
+                    placeholder="Copie do painel do Facebook/Meta"
                     value={metaPhoneId}
                     onChange={(e) => setMetaPhoneId(e.target.value)}
                   />
                 </div>
                 <div className="field">
-                  <label>WABA ID (WhatsApp Business Account)</label>
-                  <input
-                    placeholder="Ex.: 981726354123"
-                    value={metaWabaId}
-                    onChange={(e) => setMetaWabaId(e.target.value)}
-                  />
+                  <label>Identificador da Conta Comercial (opcional)</label>
+                  <input value={metaWabaId} onChange={(e) => setMetaWabaId(e.target.value)} />
                 </div>
                 <div className="field">
-                  <label>Access Token Permanente (Criptografado com AES/Fernet no banco)</label>
+                  <label>Chave de Acesso da Meta (Access Token)</label>
                   <input
                     required
                     type="password"
-                    placeholder="EAAG..."
+                    placeholder="Cole sua chave aqui"
                     value={metaToken}
                     onChange={(e) => setMetaToken(e.target.value)}
                   />
                 </div>
               </>
             ) : (
-              <>
-                <div className="field">
-                  <label>URL Customizada do Servidor (deixe em branco para usar o motor interno da plataforma)</label>
-                  <input
-                    placeholder={provider === "waha" ? "Usa o WAHA GOWS integrado por padrão" : "http://evolution-api:8080"}
-                    value={customBaseUrl}
-                    onChange={(e) => setCustomBaseUrl(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label>API Key Customizada (opcional)</label>
-                  <input
-                    type="password"
-                    placeholder="Usa chave interna se vazio"
-                    value={customApiKey}
-                    onChange={(e) => setCustomApiKey(e.target.value)}
-                  />
-                </div>
-              </>
+              <div style={{ marginBottom: "0.75rem" }}>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => setShowAdvancedServer(!showAdvancedServer)}
+                >
+                  {showAdvancedServer ? "Ocultar opções técnicas" : "Opções avançadas (servidor próprio)"}
+                </button>
+
+                {showAdvancedServer && (
+                  <div style={{ marginTop: "0.75rem" }}>
+                    <div className="field">
+                      <label>Endereço de servidor externo (deixe vazio para usar o padrão da plataforma)</label>
+                      <input value={customBaseUrl} onChange={(e) => setCustomBaseUrl(e.target.value)} />
+                    </div>
+                    <div className="field">
+                      <label>Senha/Chave do servidor externo (opcional)</label>
+                      <input type="password" value={customApiKey} onChange={(e) => setCustomApiKey(e.target.value)} />
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
 
             <div style={{ display: "flex", flexWrap: "wrap", gap: "0.65rem", marginTop: "1rem" }}>
               <button type="submit" className="btn btn-primary">
                 {provider === "meta_official" ? (
                   <>
-                    <ShieldCheck size={16} /> Salvar e Validar Meta API
+                    <ShieldCheck size={16} /> Conectar Conta Oficial Meta
                   </>
                 ) : (
                   <>
-                    <QrCode size={16} /> Salvar e Abrir QR Code na Tela
+                    <QrCode size={16} /> Gerar QR Code na Tela
                   </>
                 )}
               </button>
@@ -322,37 +323,42 @@ export const WhatsAppSettingsPanel: React.FC<{ token: string }> = ({ token }) =>
                   className="btn btn-outline"
                   onClick={() => void handleDevSimulateQr("scan_qr_code")}
                 >
-                  <Smartphone size={16} /> Testar Modal QR (Dev)
+                  <Smartphone size={16} /> Simular QR (Dev)
                 </button>
               )}
             </div>
           </form>
 
           {statusMessage && (
-            <p style={{ marginTop: "0.9rem", fontSize: "0.86rem", color: "#fbbf24" }}>{statusMessage}</p>
+            <p style={{ marginTop: "0.9rem", fontSize: "0.88rem", color: "#fbbf24" }}>{statusMessage}</p>
           )}
         </div>
 
         <div className="card">
-          <h3>Disparo Rápido de Teste & Logs Idempotentes</h3>
+          <h3>Enviar Mensagem de Teste</h3>
           <form onSubmit={handleSendTest}>
             <div className="field">
-              <label>Telefone de Destino (E.164)</label>
-              <input value={testPhone} onChange={(e) => setTestPhone(e.target.value)} required />
+              <label>WhatsApp de destino (DDI + DDD + Número)</label>
+              <input
+                value={testPhone}
+                onChange={(e) => setTestPhone(e.target.value)}
+                placeholder="Ex.: 5511988887777"
+                required
+              />
             </div>
             <div className="field">
-              <label>Mensagem</label>
+              <label>Texto da mensagem</label>
               <textarea rows={2} value={testMessage} onChange={(e) => setTestMessage(e.target.value)} required />
             </div>
             <button type="submit" className="btn btn-outline">
-              <Send size={15} /> Disparar Teste
+              <Send size={15} /> Enviar Teste
             </button>
           </form>
 
           <hr style={{ borderColor: "var(--border)", margin: "1.1rem 0" }} />
-          <h4 style={{ margin: "0 0 0.6rem 0", fontSize: "0.92rem" }}>Últimos Eventos de WhatsApp</h4>
+          <h4 style={{ margin: "0 0 0.6rem 0", fontSize: "0.92rem" }}>Histórico Recente de Mensagens</h4>
           {logs.length === 0 ? (
-            <p className="muted">Nenhuma mensagem registrada neste workspace ainda.</p>
+            <p className="muted">Nenhuma mensagem enviada ou recebida ainda.</p>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", maxHeight: 220, overflowY: "auto" }}>
               {logs.map((log) => (
@@ -368,10 +374,9 @@ export const WhatsAppSettingsPanel: React.FC<{ token: string }> = ({ token }) =>
                 >
                   <div style={{ display: "flex", justifyContent: "space-between" }}>
                     <strong>
-                      [{log.provider.toUpperCase()}] {log.direction === "outbound" ? "Enviada →" : "Recebida ←"}{" "}
-                      {log.recipient_phone}
+                      {log.direction === "outbound" ? "Enviada para" : "Recebida de"} {log.recipient_phone}
                     </strong>
-                    <span className="muted">{log.status}</span>
+                    <span className="muted">{log.status === "sent" ? "Enviada" : log.status}</span>
                   </div>
                   <div className="muted">{log.body_preview}</div>
                 </div>
@@ -381,35 +386,36 @@ export const WhatsAppSettingsPanel: React.FC<{ token: string }> = ({ token }) =>
         </div>
       </div>
 
-      {/* JANELA / MODAL AUTOMÁTICA DO QR CODE (WAHA & EVOLUTION VIA SSE + REFRESH) */}
       {qrModalOpen && (
         <div className="modal-backdrop">
           <div className="modal-card">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <h3 style={{ margin: 0 }}>
-                Conectar WhatsApp ({provider === "waha" ? "WAHA GOWS" : "Evolution API"})
-              </h3>
-              <button className="btn btn-outline" style={{ padding: "0.3rem 0.5rem" }} onClick={() => setQrModalOpen(false)}>
+              <h3 style={{ margin: 0 }}>Leia o QR Code no seu Celular</h3>
+              <button className="btn btn-outline btn-sm" onClick={() => setQrModalOpen(false)}>
                 <X size={16} />
               </button>
             </div>
 
             <p className="muted" style={{ marginTop: "0.6rem" }}>
-              Abra o WhatsApp no seu celular → <strong>Aparelhos conectados</strong> →{" "}
-              <strong>Conectar um aparelho</strong>. Esta janela atualiza o código e fecha sozinha assim que conectar.
+              1. Abra o WhatsApp no seu celular
+              <br />
+              2. Toque em <strong>Aparelhos conectados</strong> → <strong>Conectar aparelho</strong>
+              <br />
+              3. Aponte a câmera para o código abaixo (a janela fechará sozinha assim que conectar!).
             </p>
 
             {liveQr ? (
               <div className="qr-frame">
-                <img src={liveQr} alt="QR Code de autenticação do WhatsApp" />
+                <img src={liveQr} alt="QR Code do WhatsApp" />
               </div>
             ) : (
               <div style={{ padding: "2.5rem 1rem" }}>
                 <RefreshCw size={32} style={{ color: "var(--primary)", marginBottom: "0.5rem" }} />
                 <p className="muted">
-                  Status: <strong>{liveStatus}</strong>
-                  <br />
-                  {connection?.last_error || "Gerando QR Code no motor WAHA GOWS..."}
+                  {connection?.last_error ||
+                    (liveStatus === "connecting"
+                      ? "Preparando o seu QR Code, aguarde alguns segundos..."
+                      : "Gerando código de conexão...")}
                 </p>
               </div>
             )}
@@ -421,11 +427,11 @@ export const WhatsAppSettingsPanel: React.FC<{ token: string }> = ({ token }) =>
                   className="btn btn-primary"
                   onClick={() => void handleDevSimulateQr("working")}
                 >
-                  <CheckCircle2 size={16} /> Simular Leitura (Dev)
+                  <CheckCircle2 size={16} /> Simular Conectado (Dev)
                 </button>
               )}
               <button type="button" className="btn btn-outline" onClick={() => setQrModalOpen(false)}>
-                Fechar
+                Fechar Janela
               </button>
             </div>
           </div>

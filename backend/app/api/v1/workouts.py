@@ -1,5 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -17,20 +17,49 @@ from app.models.entities import (
 from app.schemas.api_schemas import (
     ExerciseCreate,
     ExerciseOut,
+    ExerciseUpdate,
     PresignedVideoRequest,
     PresignedVideoResponse,
     TrainerReplyRequest,
+    WorkoutDayCreate,
+    WorkoutDayOut,
+    WorkoutDayUpdate,
+    WorkoutItemCreate,
+    WorkoutItemOut,
+    WorkoutItemUpdate,
     WorkoutLogCreate,
     WorkoutLogOut,
     WorkoutPlanCreate,
     WorkoutPlanOut,
+    WorkoutPlanUpdate,
 )
-from app.services.storage import generate_video_upload_url
+from app.services.storage import (
+    generate_video_upload_url,
+    normalize_video_input,
+    save_uploaded_video_bytes,
+)
 from app.services.whatsapp.router import WhatsAppService
 
 router = APIRouter(tags=["Fichas, Vídeos & Acompanhamento Online"])
 
+MAX_VIDEO_UPLOAD_BYTES = 80 * 1024 * 1024  # 80 MB
 
+
+async def _load_plan_out(db: AsyncSession, plan_id: str, tenant_id: str) -> WorkoutPlanOut:
+    reloaded = await db.execute(
+        select(WorkoutPlan)
+        .where(WorkoutPlan.id == plan_id, WorkoutPlan.tenant_id == tenant_id)
+        .options(selectinload(WorkoutPlan.days).selectinload(WorkoutDay.items).selectinload(WorkoutItem.exercise))
+    )
+    plan = reloaded.scalar_one_or_none()
+    if plan is None:
+        raise HTTPException(status_code=404, detail="Ficha de treino não encontrada.")
+    return WorkoutPlanOut.model_validate(plan)
+
+
+# ============================================================================
+# BIBLIOTECA DE EXERCÍCIOS & VÍDEOS (CRIAR, LISTAR, ATUALIZAR, UPLOAD, DELETAR)
+# ============================================================================
 @router.get("/exercises", response_model=list[ExerciseOut])
 async def list_exercises(
     ctx: AuthContext = Depends(get_auth_context),
@@ -48,20 +77,106 @@ async def create_exercise(
     ctx: AuthContext = Depends(require_trainer),
     db: AsyncSession = Depends(get_db_session),
 ) -> ExerciseOut:
+    norm_url, norm_provider = normalize_video_input(body.video_url, body.video_provider)
     ex = Exercise(
         tenant_id=ctx.tenant_id,
         name=body.name,
         muscle_group=body.muscle_group,
         equipment=body.equipment,
         instructions=body.instructions,
-        video_url=body.video_url,
-        video_provider=body.video_provider,
+        video_url=norm_url,
+        video_provider=norm_provider,
         thumbnail_url=body.thumbnail_url,
     )
     db.add(ex)
     await db.commit()
     await db.refresh(ex)
     return ExerciseOut.model_validate(ex)
+
+
+@router.put("/exercises/{exercise_id}", response_model=ExerciseOut)
+async def update_exercise(
+    exercise_id: str,
+    body: ExerciseUpdate,
+    ctx: AuthContext = Depends(require_trainer),
+    db: AsyncSession = Depends(get_db_session),
+) -> ExerciseOut:
+    res = await db.execute(
+        select(Exercise).where(Exercise.id == exercise_id, Exercise.tenant_id == ctx.tenant_id)
+    )
+    ex = res.scalar_one_or_none()
+    if ex is None:
+        raise HTTPException(status_code=404, detail="Atividade/vídeo não encontrado na biblioteca.")
+
+    provided = body.model_fields_set
+    if "name" in provided and body.name is not None:
+        ex.name = body.name
+    if "muscle_group" in provided and body.muscle_group is not None:
+        ex.muscle_group = body.muscle_group
+    if "equipment" in provided:
+        ex.equipment = body.equipment
+    if "instructions" in provided:
+        ex.instructions = body.instructions
+    if "thumbnail_url" in provided:
+        ex.thumbnail_url = body.thumbnail_url
+    if "video_url" in provided:
+        norm_url, norm_provider = normalize_video_input(body.video_url, body.video_provider or ex.video_provider)
+        ex.video_url = norm_url
+        ex.video_provider = norm_provider
+    elif "video_provider" in provided and body.video_provider is not None:
+        ex.video_provider = body.video_provider
+
+    await db.commit()
+    await db.refresh(ex)
+    return ExerciseOut.model_validate(ex)
+
+
+@router.delete("/exercises/{exercise_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_exercise(
+    exercise_id: str,
+    ctx: AuthContext = Depends(require_trainer),
+    db: AsyncSession = Depends(get_db_session),
+) -> None:
+    res = await db.execute(
+        select(Exercise).where(Exercise.id == exercise_id, Exercise.tenant_id == ctx.tenant_id)
+    )
+    ex = res.scalar_one_or_none()
+    if ex is None:
+        raise HTTPException(status_code=404, detail="Atividade/vídeo não encontrado na biblioteca.")
+
+    # Remove vínculos em itens de ficha e registros de série do mesmo workspace antes de excluir
+    await db.execute(
+        delete(WorkoutItem).where(
+            WorkoutItem.exercise_id == exercise_id,
+            WorkoutItem.tenant_id == ctx.tenant_id,
+        )
+    )
+    await db.execute(
+        delete(WorkoutSetLog).where(
+            WorkoutSetLog.exercise_id == exercise_id,
+            WorkoutSetLog.tenant_id == ctx.tenant_id,
+        )
+    )
+    await db.delete(ex)
+    await db.commit()
+
+
+@router.post("/exercises/upload-video")
+async def upload_exercise_video(
+    file: UploadFile = File(...),
+    ctx: AuthContext = Depends(require_trainer),
+) -> dict[str, str]:
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="O arquivo de vídeo enviado está vazio.")
+    if len(content) > MAX_VIDEO_UPLOAD_BYTES:
+        raise HTTPException(status_code=400, detail="O vídeo excede o tamanho máximo de 80 MB.")
+
+    return save_uploaded_video_bytes(
+        tenant_id=ctx.tenant_id,
+        filename=file.filename or "exercicio.mp4",
+        content=content,
+    )
 
 
 @router.post("/exercises/video-upload-url", response_model=PresignedVideoResponse)
@@ -77,6 +192,9 @@ async def create_video_upload_url(
     return PresignedVideoResponse(**data)
 
 
+# ============================================================================
+# FICHAS DE TREINO & EDIÇÃO COMPLETA DE EXERCÍCIOS EM FICHAS EXISTENTES
+# ============================================================================
 @router.get("/workout-plans", response_model=list[WorkoutPlanOut])
 async def list_workout_plans(
     student_id: str | None = Query(default=None),
@@ -175,14 +293,249 @@ async def create_workout_plan(
             template_name="nova_ficha_disponivel",
         )
 
-    reloaded = await db.execute(
-        select(WorkoutPlan)
-        .where(WorkoutPlan.id == plan.id)
-        .options(selectinload(WorkoutPlan.days).selectinload(WorkoutDay.items).selectinload(WorkoutItem.exercise))
+    return await _load_plan_out(db, plan.id, ctx.tenant_id)
+
+
+@router.put("/workout-plans/{plan_id}", response_model=WorkoutPlanOut)
+async def update_workout_plan(
+    plan_id: str,
+    body: WorkoutPlanUpdate,
+    ctx: AuthContext = Depends(require_trainer),
+    db: AsyncSession = Depends(get_db_session),
+) -> WorkoutPlanOut:
+    res = await db.execute(
+        select(WorkoutPlan).where(WorkoutPlan.id == plan_id, WorkoutPlan.tenant_id == ctx.tenant_id)
     )
-    return WorkoutPlanOut.model_validate(reloaded.scalar_one())
+    plan = res.scalar_one_or_none()
+    if plan is None:
+        raise HTTPException(status_code=404, detail="Ficha de treino não encontrada.")
+
+    provided = body.model_fields_set
+    if "title" in provided and body.title is not None:
+        plan.title = body.title
+    if "student_id" in provided:
+        if body.student_id:
+            sp_check = await db.execute(
+                select(StudentProfile.id).where(
+                    StudentProfile.id == body.student_id,
+                    StudentProfile.tenant_id == ctx.tenant_id,
+                )
+            )
+            if sp_check.scalar_one_or_none() is None:
+                raise HTTPException(status_code=404, detail="Aluno selecionado não pertence a este workspace.")
+        plan.student_id = body.student_id
+    if "goal" in provided:
+        plan.goal = body.goal
+    if "notes" in provided:
+        plan.notes = body.notes
+    if "is_active" in provided and body.is_active is not None:
+        plan.is_active = body.is_active
+
+    await db.commit()
+    return await _load_plan_out(db, plan.id, ctx.tenant_id)
 
 
+@router.delete("/workout-plans/{plan_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_workout_plan(
+    plan_id: str,
+    ctx: AuthContext = Depends(require_trainer),
+    db: AsyncSession = Depends(get_db_session),
+) -> None:
+    res = await db.execute(
+        select(WorkoutPlan)
+        .where(WorkoutPlan.id == plan_id, WorkoutPlan.tenant_id == ctx.tenant_id)
+        .options(selectinload(WorkoutPlan.days).selectinload(WorkoutDay.items))
+    )
+    plan = res.scalar_one_or_none()
+    if plan is None:
+        raise HTTPException(status_code=404, detail="Ficha de treino não encontrada.")
+    await db.delete(plan)
+    await db.commit()
+
+
+@router.post("/workout-plans/{plan_id}/days", response_model=WorkoutDayOut, status_code=status.HTTP_201_CREATED)
+async def add_workout_day(
+    plan_id: str,
+    body: WorkoutDayCreate,
+    ctx: AuthContext = Depends(require_trainer),
+    db: AsyncSession = Depends(get_db_session),
+) -> WorkoutDayOut:
+    plan_res = await db.execute(
+        select(WorkoutPlan).where(WorkoutPlan.id == plan_id, WorkoutPlan.tenant_id == ctx.tenant_id)
+    )
+    if plan_res.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Ficha de treino não encontrada.")
+
+    w_day = WorkoutDay(
+        tenant_id=ctx.tenant_id,
+        workout_plan_id=plan_id,
+        code=body.code,
+        name=body.name,
+        sort_order=body.sort_order,
+    )
+    db.add(w_day)
+    await db.commit()
+
+    reloaded = await db.execute(
+        select(WorkoutDay)
+        .where(WorkoutDay.id == w_day.id)
+        .options(selectinload(WorkoutDay.items).selectinload(WorkoutItem.exercise))
+    )
+    return WorkoutDayOut.model_validate(reloaded.scalar_one())
+
+
+@router.put("/workout-days/{day_id}", response_model=WorkoutDayOut)
+async def update_workout_day(
+    day_id: str,
+    body: WorkoutDayUpdate,
+    ctx: AuthContext = Depends(require_trainer),
+    db: AsyncSession = Depends(get_db_session),
+) -> WorkoutDayOut:
+    res = await db.execute(
+        select(WorkoutDay).where(WorkoutDay.id == day_id, WorkoutDay.tenant_id == ctx.tenant_id)
+    )
+    w_day = res.scalar_one_or_none()
+    if w_day is None:
+        raise HTTPException(status_code=404, detail="Divisão de treino não encontrada.")
+
+    if body.code is not None:
+        w_day.code = body.code
+    if body.name is not None:
+        w_day.name = body.name
+    if body.sort_order is not None:
+        w_day.sort_order = body.sort_order
+
+    await db.commit()
+    reloaded = await db.execute(
+        select(WorkoutDay)
+        .where(WorkoutDay.id == w_day.id)
+        .options(selectinload(WorkoutDay.items).selectinload(WorkoutItem.exercise))
+    )
+    return WorkoutDayOut.model_validate(reloaded.scalar_one())
+
+
+@router.delete("/workout-days/{day_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_workout_day(
+    day_id: str,
+    ctx: AuthContext = Depends(require_trainer),
+    db: AsyncSession = Depends(get_db_session),
+) -> None:
+    res = await db.execute(
+        select(WorkoutDay)
+        .where(WorkoutDay.id == day_id, WorkoutDay.tenant_id == ctx.tenant_id)
+        .options(selectinload(WorkoutDay.items))
+    )
+    w_day = res.scalar_one_or_none()
+    if w_day is None:
+        raise HTTPException(status_code=404, detail="Divisão de treino não encontrada.")
+    await db.delete(w_day)
+    await db.commit()
+
+
+@router.post("/workout-days/{day_id}/items", response_model=WorkoutItemOut, status_code=status.HTTP_201_CREATED)
+async def add_workout_item(
+    day_id: str,
+    body: WorkoutItemCreate,
+    ctx: AuthContext = Depends(require_trainer),
+    db: AsyncSession = Depends(get_db_session),
+) -> WorkoutItemOut:
+    day_res = await db.execute(
+        select(WorkoutDay)
+        .where(WorkoutDay.id == day_id, WorkoutDay.tenant_id == ctx.tenant_id)
+        .options(selectinload(WorkoutDay.items))
+    )
+    w_day = day_res.scalar_one_or_none()
+    if w_day is None:
+        raise HTTPException(status_code=404, detail="Divisão de treino não encontrada.")
+
+    ex_res = await db.execute(
+        select(Exercise).where(Exercise.id == body.exercise_id, Exercise.tenant_id == ctx.tenant_id)
+    )
+    if ex_res.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Exercício não encontrado na biblioteca.")
+
+    next_order = body.sort_order if body.sort_order > 0 else (len(w_day.items) + 1)
+    item = WorkoutItem(
+        tenant_id=ctx.tenant_id,
+        workout_day_id=day_id,
+        exercise_id=body.exercise_id,
+        sort_order=next_order,
+        sets=body.sets,
+        reps=body.reps,
+        target_load_kg=body.target_load_kg,
+        rest_seconds=body.rest_seconds,
+        technique_notes=body.technique_notes,
+    )
+    db.add(item)
+    await db.commit()
+
+    reloaded = await db.execute(
+        select(WorkoutItem).where(WorkoutItem.id == item.id).options(selectinload(WorkoutItem.exercise))
+    )
+    return WorkoutItemOut.model_validate(reloaded.scalar_one())
+
+
+@router.put("/workout-items/{item_id}", response_model=WorkoutItemOut)
+async def update_workout_item(
+    item_id: str,
+    body: WorkoutItemUpdate,
+    ctx: AuthContext = Depends(require_trainer),
+    db: AsyncSession = Depends(get_db_session),
+) -> WorkoutItemOut:
+    res = await db.execute(
+        select(WorkoutItem).where(WorkoutItem.id == item_id, WorkoutItem.tenant_id == ctx.tenant_id)
+    )
+    item = res.scalar_one_or_none()
+    if item is None:
+        raise HTTPException(status_code=404, detail="Exercício da ficha não encontrado.")
+
+    provided = body.model_fields_set
+    if "exercise_id" in provided and body.exercise_id is not None:
+        ex_check = await db.execute(
+            select(Exercise.id).where(Exercise.id == body.exercise_id, Exercise.tenant_id == ctx.tenant_id)
+        )
+        if ex_check.scalar_one_or_none() is None:
+            raise HTTPException(status_code=404, detail="Exercício selecionado inválido.")
+        item.exercise_id = body.exercise_id
+    if "sort_order" in provided and body.sort_order is not None:
+        item.sort_order = body.sort_order
+    if "sets" in provided and body.sets is not None:
+        item.sets = body.sets
+    if "reps" in provided and body.reps is not None:
+        item.reps = body.reps
+    if "target_load_kg" in provided:
+        item.target_load_kg = body.target_load_kg
+    if "rest_seconds" in provided and body.rest_seconds is not None:
+        item.rest_seconds = body.rest_seconds
+    if "technique_notes" in provided:
+        item.technique_notes = body.technique_notes
+
+    await db.commit()
+    reloaded = await db.execute(
+        select(WorkoutItem).where(WorkoutItem.id == item.id).options(selectinload(WorkoutItem.exercise))
+    )
+    return WorkoutItemOut.model_validate(reloaded.scalar_one())
+
+
+@router.delete("/workout-items/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_workout_item(
+    item_id: str,
+    ctx: AuthContext = Depends(require_trainer),
+    db: AsyncSession = Depends(get_db_session),
+) -> None:
+    res = await db.execute(
+        select(WorkoutItem).where(WorkoutItem.id == item_id, WorkoutItem.tenant_id == ctx.tenant_id)
+    )
+    item = res.scalar_one_or_none()
+    if item is None:
+        raise HTTPException(status_code=404, detail="Exercício da ficha não encontrado.")
+    await db.delete(item)
+    await db.commit()
+
+
+# ============================================================================
+# ACOMPANHAMENTO ONLINE (HISTÓRICO E FEEDBACK)
+# ============================================================================
 @router.get("/workout-logs", response_model=list[WorkoutLogOut])
 async def list_workout_logs(
     student_id: str | None = Query(default=None),

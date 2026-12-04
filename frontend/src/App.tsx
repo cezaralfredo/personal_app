@@ -77,8 +77,7 @@ export const App: React.FC = () => {
             <span>Personal App SaaS</span>
           </div>
           <p className="muted" style={{ marginTop: 0 }}>
-            Plataforma multi-personal para prescrição de treinos com vídeo, acompanhamento online, agenda e WhatsApp
-            integrado.
+            Gerencie fichas de treino com vídeo, acompanhe seus alunos online, organize horários e conecte seu WhatsApp.
           </p>
 
           <div style={{ display: "flex", gap: "0.5rem", marginBottom: "1rem" }}>
@@ -108,7 +107,7 @@ export const App: React.FC = () => {
               }}
             >
               <div className="field">
-                <label>Workspace do Personal (slug)</label>
+                <label>Identificador do Personal</label>
                 <input value={tenantSlug} onChange={(e) => setTenantSlug(e.target.value)} placeholder="daniel-personal" />
               </div>
               <div className="field">
@@ -161,8 +160,8 @@ export const App: React.FC = () => {
               onClick={() => setMode(mode === "login" ? "register" : "login")}
             >
               {mode === "login"
-                ? "Novo personal indicado? Criar workspace SaaS"
-                : "Já possui acesso? Voltar ao login"}
+                ? "Sou Personal e quero criar minha conta"
+                : "Já tenho conta — Voltar para o login"}
             </button>
           </div>
         </div>

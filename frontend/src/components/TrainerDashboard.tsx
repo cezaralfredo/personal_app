@@ -4,15 +4,18 @@ import {
   Calendar,
   Dumbbell,
   FileText,
+  Film,
   Lock,
   MessageSquare,
   Plus,
   Share2,
+  Trash2,
   Users,
-  Video,
 } from "lucide-react";
 import { apiRequest } from "../api";
+import { ExerciseItem, VideoLibraryPage } from "./VideoLibraryPage";
 import { WhatsAppSettingsPanel } from "./WhatsAppSettingsPanel";
+import { WorkoutPlanData, WorkoutPlansPage } from "./WorkoutPlansPage";
 
 interface Student {
   id: string;
@@ -21,36 +24,6 @@ interface Student {
   phone_e164?: string | null;
   goals?: string | null;
   restrictions?: string | null;
-}
-
-interface Exercise {
-  id: string;
-  name: string;
-  muscle_group: string;
-  equipment?: string | null;
-  instructions?: string | null;
-  video_url?: string | null;
-  video_provider: string;
-}
-
-interface WorkoutPlan {
-  id: string;
-  student_id?: string | null;
-  title: string;
-  goal?: string | null;
-  days: {
-    id: string;
-    code: string;
-    name: string;
-    items: {
-      id: string;
-      sets: number;
-      reps: string;
-      target_load_kg?: number | null;
-      rest_seconds: number;
-      exercise: Exercise;
-    }[];
-  }[];
 }
 
 interface WorkoutLog {
@@ -93,40 +66,38 @@ interface NoteItem {
   is_pinned: boolean;
 }
 
+type TrainerPage = "workouts" | "videos" | "tracking" | "schedule" | "students" | "notes" | "whatsapp";
+
+const STATUS_LABELS: Record<string, string> = {
+  scheduled: "Agendado",
+  completed: "Realizado",
+  cancelled: "Cancelado",
+  missed: "Faltou",
+  reschedule_requested: "Pediu remarcação",
+};
+
 export const TrainerDashboard: React.FC<{ token: string }> = ({ token }) => {
-  const [activeTab, setActiveTab] = useState<
-    "students" | "workouts" | "tracking" | "schedule" | "notes" | "whatsapp"
-  >("workouts");
+  const [activePage, setActivePage] = useState<TrainerPage>("workouts");
 
   const [students, setStudents] = useState<Student[]>([]);
   const [selectedStudentId, setSelectedStudentId] = useState<string>("");
-  const [exercises, setExercises] = useState<Exercise[]>([]);
-  const [plans, setPlans] = useState<WorkoutPlan[]>([]);
+  const [exercises, setExercises] = useState<ExerciseItem[]>([]);
+  const [plans, setPlans] = useState<WorkoutPlanData[]>([]);
   const [logs, setLogs] = useState<WorkoutLog[]>([]);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [reschedules, setReschedules] = useState<RescheduleReq[]>([]);
   const [notes, setNotes] = useState<NoteItem[]>([]);
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
 
-  // Forms
+  // Forms de Alunos, Agenda e Anotações
   const [newStudentName, setNewStudentName] = useState("");
   const [newStudentEmail, setNewStudentEmail] = useState("");
   const [newStudentPhone, setNewStudentPhone] = useState("");
   const [newStudentGoals, setNewStudentGoals] = useState("");
-
-  const [exName, setExName] = useState("");
-  const [exMuscle, setExMuscle] = useState("Peitoral");
-  const [exVideoUrl, setExVideoUrl] = useState("");
-  const [exInstructions, setExInstructions] = useState("");
-
-  const [planTitle, setPlanTitle] = useState("");
-  const [planExerciseId, setPlanExerciseId] = useState("");
-  const [planSets, setPlanSets] = useState(4);
-  const [planReps, setPlanReps] = useState("10-12");
-  const [planRest, setPlanRest] = useState(75);
+  const [newStudentRestrictions, setNewStudentRestrictions] = useState("");
 
   const [apptStart, setApptStart] = useState("");
-  const [apptLocation, setApptLocation] = useState("Studio Presencial");
+  const [apptLocation, setApptLocation] = useState("Aula Presencial");
 
   const [noteTitle, setNoteTitle] = useState("");
   const [noteContent, setNoteContent] = useState("");
@@ -136,8 +107,8 @@ export const TrainerDashboard: React.FC<{ token: string }> = ({ token }) => {
   const refreshAll = async () => {
     const [stList, exList, planList, logList, apptList, rescList, noteList] = await Promise.all([
       apiRequest<Student[]>("/students", {}, token),
-      apiRequest<Exercise[]>("/exercises", {}, token),
-      apiRequest<WorkoutPlan[]>("/workout-plans", {}, token),
+      apiRequest<ExerciseItem[]>("/exercises", {}, token),
+      apiRequest<WorkoutPlanData[]>("/workout-plans", {}, token),
       apiRequest<WorkoutLog[]>("/workout-logs", {}, token),
       apiRequest<Appointment[]>("/appointments", {}, token),
       apiRequest<RescheduleReq[]>("/appointments/reschedule-requests", {}, token),
@@ -146,7 +117,6 @@ export const TrainerDashboard: React.FC<{ token: string }> = ({ token }) => {
     setStudents(stList);
     if (!selectedStudentId && stList.length > 0) setSelectedStudentId(stList[0].id);
     setExercises(exList);
-    if (!planExerciseId && exList.length > 0) setPlanExerciseId(exList[0].id);
     setPlans(planList);
     setLogs(logList);
     setAppointments(apptList);
@@ -159,97 +129,35 @@ export const TrainerDashboard: React.FC<{ token: string }> = ({ token }) => {
   }, [token]);
 
   const studentNameById = (id?: string | null) =>
-    students.find((s) => s.id === id)?.full_name || "Modelo / Geral";
+    students.find((s) => s.id === id)?.full_name || "Aluno";
 
   const handleCreateStudent = async (e: React.FormEvent) => {
     e.preventDefault();
-    await apiRequest(
-      "/students",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          full_name: newStudentName,
-          email: newStudentEmail,
-          phone_e164: newStudentPhone || null,
-          goals: newStudentGoals || null,
-        }),
-      },
-      token
-    );
-    setNewStudentName("");
-    setNewStudentEmail("");
-    setNewStudentPhone("");
-    setNewStudentGoals("");
-    setFeedbackBanner("Aluno cadastrado com sucesso (senha inicial padrão: aluno123).");
-    await refreshAll();
-  };
-
-  const handleGenerateUploadUrl = async () => {
-    const res = await apiRequest<{ public_video_url: string }>(
-      "/exercises/video-upload-url",
-      { method: "POST", body: JSON.stringify({ filename: "execucao_exercicio.mp4" }) },
-      token
-    );
-    setExVideoUrl(res.public_video_url);
-    setFeedbackBanner("Presigned URL Cloudflare R2/S3 gerada para upload direto do vídeo!");
-  };
-
-  const handleCreateExercise = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const provider = exVideoUrl.includes("youtube") ? "youtube" : "r2_upload";
-    await apiRequest(
-      "/exercises",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          name: exName,
-          muscle_group: exMuscle,
-          video_url: exVideoUrl || null,
-          video_provider: provider,
-          instructions: exInstructions || null,
-        }),
-      },
-      token
-    );
-    setExName("");
-    setExVideoUrl("");
-    setExInstructions("");
-    setFeedbackBanner("Exercício e vídeo salvos na biblioteca!");
-    await refreshAll();
-  };
-
-  const handleCreatePlan = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!planExerciseId) return;
-    await apiRequest(
-      "/workout-plans",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          student_id: selectedStudentId || null,
-          title: planTitle,
-          notify_whatsapp: true,
-          days: [
-            {
-              code: "A",
-              name: "Treino Principal",
-              items: [
-                {
-                  exercise_id: planExerciseId,
-                  sets: planSets,
-                  reps: planReps,
-                  rest_seconds: planRest,
-                },
-              ],
-            },
-          ],
-        }),
-      },
-      token
-    );
-    setPlanTitle("");
-    setFeedbackBanner("Ficha criada e enviada para o aplicativo do aluno!");
-    await refreshAll();
+    try {
+      await apiRequest(
+        "/students",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            full_name: newStudentName,
+            email: newStudentEmail,
+            phone_e164: newStudentPhone || null,
+            goals: newStudentGoals || null,
+            restrictions: newStudentRestrictions || null,
+          }),
+        },
+        token
+      );
+      setNewStudentName("");
+      setNewStudentEmail("");
+      setNewStudentPhone("");
+      setNewStudentGoals("");
+      setNewStudentRestrictions("");
+      setFeedbackBanner("Aluno cadastrado! A senha inicial dele no aplicativo é: aluno123");
+      await refreshAll();
+    } catch (err) {
+      setFeedbackBanner((err as Error).message);
+    }
   };
 
   const handleReplyLog = async (logId: string) => {
@@ -260,7 +168,7 @@ export const TrainerDashboard: React.FC<{ token: string }> = ({ token }) => {
       { method: "PATCH", body: JSON.stringify({ trainer_reply: text }) },
       token
     );
-    setFeedbackBanner("Feedback do acompanhamento salvo!");
+    setFeedbackBanner("Sua resposta foi enviada para o aluno!");
     await refreshAll();
   };
 
@@ -285,7 +193,16 @@ export const TrainerDashboard: React.FC<{ token: string }> = ({ token }) => {
       token
     );
     setApptStart("");
-    setFeedbackBanner("Horário agendado pelo personal!");
+    setFeedbackBanner("Horário agendado com sucesso!");
+    await refreshAll();
+  };
+
+  const handleAppointmentStatus = async (apptId: string, status: "completed" | "cancelled") => {
+    await apiRequest(
+      `/appointments/${apptId}`,
+      { method: "PATCH", body: JSON.stringify({ status }) },
+      token
+    );
     await refreshAll();
   };
 
@@ -298,12 +215,13 @@ export const TrainerDashboard: React.FC<{ token: string }> = ({ token }) => {
           status,
           trainer_response:
             status === "approved"
-              ? "Solicitação recebida! Vamos ajustar o novo horário."
-              : "Horário mantido conforme conversado.",
+              ? "Pedido aceito! Vamos combinar o novo horário."
+              : "Horário mantido conforme combinado.",
         }),
       },
       token
     );
+    setFeedbackBanner("Solicitação de remarcação respondida!");
     await refreshAll();
   };
 
@@ -327,266 +245,155 @@ export const TrainerDashboard: React.FC<{ token: string }> = ({ token }) => {
     );
     setNoteTitle("");
     setNoteContent("");
-    setFeedbackBanner("Anotação registrada!");
+    setFeedbackBanner("Anotação salva!");
     await refreshAll();
   };
 
+  const handleDeleteNote = async (noteId: string) => {
+    if (!window.confirm("Deseja apagar esta anotação?")) return;
+    await apiRequest(`/notes/${noteId}`, { method: "DELETE" }, token);
+    await refreshAll();
+  };
+
+  const pendingReschedules = reschedules.filter((r) => r.status === "pending").length;
+
+  const menuItems: { id: TrainerPage; title: string; subtitle: string; icon: React.ReactNode }[] = [
+    {
+      id: "workouts",
+      title: "Fichas de Treino",
+      subtitle: `${plans.length} ficha(s) · Criar e editar`,
+      icon: <Dumbbell size={19} />,
+    },
+    {
+      id: "videos",
+      title: "Biblioteca de Vídeos",
+      subtitle: `${exercises.length} exercício(s) com vídeo`,
+      icon: <Film size={19} />,
+    },
+    {
+      id: "tracking",
+      title: "Acompanhamento",
+      subtitle: "Treinos concluídos online",
+      icon: <Activity size={19} />,
+    },
+    {
+      id: "schedule",
+      title: "Agenda de Horários",
+      subtitle: pendingReschedules > 0 ? `${pendingReschedules} pedido(s) pendente(s)` : "Marcar e remarcar aulas",
+      icon: <Calendar size={19} />,
+    },
+    {
+      id: "students",
+      title: "Meus Alunos",
+      subtitle: `${students.length} aluno(s) cadastrado(s)`,
+      icon: <Users size={19} />,
+    },
+    {
+      id: "notes",
+      title: "Anotações e Avisos",
+      subtitle: "Notas privadas e recados",
+      icon: <FileText size={19} />,
+    },
+    {
+      id: "whatsapp",
+      title: "WhatsApp",
+      subtitle: "Conectar QR Code e avisos",
+      icon: <MessageSquare size={19} />,
+    },
+  ];
+
   return (
-    <div>
-      {feedbackBanner && (
-        <div
-          className="card"
-          style={{
-            marginBottom: "1rem",
-            padding: "0.75rem 1rem",
-            borderColor: "var(--primary)",
-            display: "flex",
-            justifyContent: "space-between",
-          }}
-        >
-          <span>{feedbackBanner}</span>
-          <button className="btn btn-outline" style={{ padding: "0.2rem 0.6rem" }} onClick={() => setFeedbackBanner(null)}>
-            OK
-          </button>
-        </div>
-      )}
-
-      <div className="nav-tabs">
-        <button className={`tab-btn ${activeTab === "workouts" ? "active" : ""}`} onClick={() => setActiveTab("workouts")}>
-          <Dumbbell size={16} /> 1 & 2. Fichas + Vídeos
-        </button>
-        <button className={`tab-btn ${activeTab === "tracking" ? "active" : ""}`} onClick={() => setActiveTab("tracking")}>
-          <Activity size={16} /> 3. Acompanhamento Online
-        </button>
-        <button className={`tab-btn ${activeTab === "schedule" ? "active" : ""}`} onClick={() => setActiveTab("schedule")}>
-          <Calendar size={16} /> 4. Agenda & Remarcações
-        </button>
-        <button className={`tab-btn ${activeTab === "notes" ? "active" : ""}`} onClick={() => setActiveTab("notes")}>
-          <FileText size={16} /> 5. Informações / Anotações
-        </button>
-        <button className={`tab-btn ${activeTab === "students" ? "active" : ""}`} onClick={() => setActiveTab("students")}>
-          <Users size={16} /> Alunos ({students.length})
-        </button>
-        <button className={`tab-btn ${activeTab === "whatsapp" ? "active" : ""}`} onClick={() => setActiveTab("whatsapp")}>
-          <MessageSquare size={16} /> Config. WhatsApp
-        </button>
-      </div>
-
-      {activeTab === "workouts" && (
-        <div className="grid-2">
-          <div className="card">
-            <h3>
-              <Video size={17} style={{ verticalAlign: "middle" }} /> Biblioteca de Exercícios com Vídeo
-            </h3>
-            <form onSubmit={handleCreateExercise}>
-              <div className="field">
-                <label>Nome da Atividade Física</label>
-                <input required value={exName} onChange={(e) => setExName(e.target.value)} placeholder="Ex.: Elevação Lateral Polia" />
-              </div>
-              <div className="field">
-                <label>Grupo Muscular</label>
-                <input required value={exMuscle} onChange={(e) => setExMuscle(e.target.value)} />
-              </div>
-              <div className="field">
-                <label>Vídeo Executando a Atividade (URL YouTube/Embed ou Upload Cloudflare R2)</label>
-                <div style={{ display: "flex", gap: "0.5rem" }}>
-                  <input
-                    style={{ flex: 1 }}
-                    value={exVideoUrl}
-                    onChange={(e) => setExVideoUrl(e.target.value)}
-                    placeholder="https://www.youtube.com/embed/..."
-                  />
-                  <button type="button" className="btn btn-outline" onClick={() => void handleGenerateUploadUrl()}>
-                    Gerar URL R2
-                  </button>
-                </div>
-              </div>
-              <div className="field">
-                <label>Instruções de Execução</label>
-                <textarea rows={2} value={exInstructions} onChange={(e) => setExInstructions(e.target.value)} />
-              </div>
-              <button type="submit" className="btn btn-primary">
-                <Plus size={16} /> Salvar Exercício com Vídeo
-              </button>
-            </form>
-
-            <hr style={{ borderColor: "var(--border)", margin: "1.1rem 0" }} />
-            <h4 style={{ margin: "0 0 0.5rem 0", fontSize: "0.9rem" }}>Exercícios Cadastrados ({exercises.length})</h4>
-            {exercises.map((ex) => (
-              <div key={ex.id} style={{ padding: "0.45rem 0", borderBottom: "1px solid var(--border)", fontSize: "0.86rem" }}>
-                <strong>{ex.name}</strong> <span className="muted">({ex.muscle_group})</span>
-                {ex.video_url && <span className="badge badge-success" style={{ marginLeft: "0.5rem" }}>Vídeo vinculado</span>}
-              </div>
-            ))}
+    <div className="trainer-layout">
+      {/* ÁREA DA PÁGINA ATUAL (ESQUERDA / CENTRO) */}
+      <section className="trainer-page-content">
+        {feedbackBanner && (
+          <div
+            className="card"
+            style={{
+              marginBottom: "1.1rem",
+              padding: "0.75rem 1rem",
+              borderColor: "var(--primary)",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: "0.75rem",
+            }}
+          >
+            <span>{feedbackBanner}</span>
+            <button className="btn btn-outline btn-sm" onClick={() => setFeedbackBanner(null)}>
+              Fechar
+            </button>
           </div>
+        )}
 
-          <div className="card">
-            <h3>Montar Ficha de Atividades Físicas</h3>
-            <form onSubmit={handleCreatePlan}>
-              <div className="field">
-                <label>Aluno</label>
-                <select value={selectedStudentId} onChange={(e) => setSelectedStudentId(e.target.value)}>
-                  {students.map((st) => (
-                    <option key={st.id} value={st.id}>
-                      {st.full_name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label>Título da Ficha</label>
-                <input required value={planTitle} onChange={(e) => setPlanTitle(e.target.value)} placeholder="Ex.: Hipertrofia Mesociclo 2" />
-              </div>
-              <div className="field">
-                <label>Atividade Principal</label>
-                <select value={planExerciseId} onChange={(e) => setPlanExerciseId(e.target.value)}>
-                  {exercises.map((ex) => (
-                    <option key={ex.id} value={ex.id}>
-                      {ex.name} ({ex.muscle_group})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "0.6rem" }}>
-                <div className="field">
-                  <label>Séries</label>
-                  <input type="number" value={planSets} onChange={(e) => setPlanSets(Number(e.target.value))} />
-                </div>
-                <div className="field">
-                  <label>Repetições</label>
-                  <input value={planReps} onChange={(e) => setPlanReps(e.target.value)} />
-                </div>
-                <div className="field">
-                  <label>Descanso (s)</label>
-                  <input type="number" value={planRest} onChange={(e) => setPlanRest(Number(e.target.value))} />
-                </div>
-              </div>
-              <button type="submit" className="btn btn-primary">
-                <Plus size={16} /> Publicar Ficha para o Aluno
-              </button>
-            </form>
+        {activePage === "workouts" && (
+          <WorkoutPlansPage
+            token={token}
+            students={students}
+            exercises={exercises}
+            plans={plans}
+            onChanged={refreshAll}
+            onNotify={setFeedbackBanner}
+            onGoToVideos={() => setActivePage("videos")}
+          />
+        )}
 
-            <hr style={{ borderColor: "var(--border)", margin: "1.1rem 0" }} />
-            <h4 style={{ margin: "0 0 0.5rem 0", fontSize: "0.9rem" }}>Fichas Ativas ({plans.length})</h4>
-            {plans.map((p) => (
-              <div key={p.id} style={{ padding: "0.6rem", background: "#0f172a", borderRadius: "0.5rem", marginBottom: "0.5rem" }}>
-                <strong>{p.title}</strong> — <span className="muted">{studentNameById(p.student_id)}</span>
-                <div className="muted">Divisões: {p.days.map((d) => `${d.code} (${d.items.length} exerc.)`).join(", ")}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+        {activePage === "videos" && (
+          <VideoLibraryPage
+            token={token}
+            exercises={exercises}
+            onChanged={refreshAll}
+            onNotify={setFeedbackBanner}
+          />
+        )}
 
-      {activeTab === "tracking" && (
-        <div className="card">
-          <h3>Acompanhamento Online de Execução & Feedback</h3>
-          {logs.length === 0 ? (
-            <p className="muted">Nenhum treino concluído registrado pelos alunos ainda.</p>
-          ) : (
-            logs.map((log) => (
-              <div
-                key={log.id}
-                style={{
-                  padding: "1rem",
-                  background: "#0f172a",
-                  borderRadius: "0.65rem",
-                  border: "1px solid var(--border)",
-                  marginBottom: "0.85rem",
-                }}
-              >
-                <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" }}>
-                  <strong>{studentNameById(log.student_id)}</strong>
-                  <span className="badge badge-success">
-                    RPE {log.rpe || "-"} / 10 · {log.duration_minutes || "-"} min
-                  </span>
-                </div>
-                {log.student_feedback && <p style={{ margin: "0.4rem 0" }}>Relato do aluno: "{log.student_feedback}"</p>}
-                {log.pain_report && <p style={{ color: "#f87171", margin: "0.3rem 0" }}>Atenção/Dor: {log.pain_report}</p>}
-                {log.trainer_reply ? (
-                  <p className="muted" style={{ marginTop: "0.4rem" }}>
-                    Sua resposta: <strong>{log.trainer_reply}</strong>
-                  </p>
-                ) : (
-                  <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.6rem" }}>
-                    <input
-                      style={{ flex: 1 }}
-                      placeholder="Responder orientação ao aluno..."
-                      value={replyTexts[log.id] || ""}
-                      onChange={(e) => setReplyTexts({ ...replyTexts, [log.id]: e.target.value })}
-                    />
-                    <button className="btn btn-primary" onClick={() => void handleReplyLog(log.id)}>
-                      Responder
-                    </button>
-                  </div>
-                )}
+        {activePage === "tracking" && (
+          <div>
+            <div className="page-header">
+              <div>
+                <h2>Acompanhamento Online dos Alunos</h2>
+                <p>Veja quando seus alunos treinaram, o nível de esforço que sentiram (de 1 a 10) e envie orientações.</p>
               </div>
-            ))
-          )}
-        </div>
-      )}
+            </div>
 
-      {activeTab === "schedule" && (
-        <div className="grid-2">
-          <div className="card">
-            <h3>Agendar Sessão (Responsabilidade do Personal)</h3>
-            <form onSubmit={handleCreateAppointment}>
-              <div className="field">
-                <label>Aluno</label>
-                <select value={selectedStudentId} onChange={(e) => setSelectedStudentId(e.target.value)}>
-                  {students.map((st) => (
-                    <option key={st.id} value={st.id}>
-                      {st.full_name}
-                    </option>
-                  ))}
-                </select>
+            {logs.length === 0 ? (
+              <div className="card">
+                <p className="muted">Assim que um aluno concluir um treino no celular dele, o relato aparecerá aqui.</p>
               </div>
-              <div className="field">
-                <label>Data e Hora do Treino</label>
-                <input required type="datetime-local" value={apptStart} onChange={(e) => setApptStart(e.target.value)} />
-              </div>
-              <div className="field">
-                <label>Local / Link</label>
-                <input value={apptLocation} onChange={(e) => setApptLocation(e.target.value)} />
-              </div>
-              <button type="submit" className="btn btn-primary">
-                <Calendar size={16} /> Confirmar Agendamento
-              </button>
-            </form>
-
-            <hr style={{ borderColor: "var(--border)", margin: "1.1rem 0" }} />
-            <h4 style={{ margin: "0 0 0.5rem 0", fontSize: "0.9rem" }}>Próximos Horários</h4>
-            {appointments.map((a) => (
-              <div key={a.id} style={{ padding: "0.55rem 0", borderBottom: "1px solid var(--border)", fontSize: "0.86rem" }}>
-                <strong>{studentNameById(a.student_id)}</strong> — {new Date(a.starts_at).toLocaleString("pt-BR")}
-                <span className="badge badge-warning" style={{ marginLeft: "0.5rem" }}>
-                  {a.status}
-                </span>
-              </div>
-            ))}
-          </div>
-
-          <div className="card">
-            <h3>Solicitações de Remarcação dos Alunos</h3>
-            <p className="muted">
-              Quando o aluno precisa remarcar, ele envia o pedido pelo app (que também notifica seu WhatsApp) para você
-              definir o novo horário.
-            </p>
-            {reschedules.length === 0 ? (
-              <p className="muted">Nenhuma solicitação pendente.</p>
             ) : (
-              reschedules.map((r) => (
-                <div key={r.id} style={{ padding: "0.8rem", background: "#0f172a", borderRadius: "0.55rem", marginBottom: "0.6rem" }}>
-                  <strong>{studentNameById(r.student_id)}</strong> — Status: <span className="muted">{r.status}</span>
-                  <div style={{ fontSize: "0.88rem", margin: "0.3rem 0" }}>Motivo: {r.reason}</div>
-                  {r.suggested_slots && <div className="muted">Sugestão do aluno: {r.suggested_slots}</div>}
-                  {r.status === "pending" && (
-                    <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.6rem" }}>
-                      <button className="btn btn-primary" onClick={() => void handleResolveReschedule(r.id, "approved")}>
-                        Aceitar & Ajustar
-                      </button>
-                      <button className="btn btn-outline" onClick={() => void handleResolveReschedule(r.id, "declined")}>
-                        Manter Atual
+              logs.map((log) => (
+                <div key={log.id} className="card" style={{ marginBottom: "1rem" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
+                    <strong>{studentNameById(log.student_id)}</strong>
+                    <span className="badge badge-success">
+                      Esforço sentido: {log.rpe || "-"} de 10 · Tempo: {log.duration_minutes || "-"} min
+                    </span>
+                  </div>
+                  <div className="muted" style={{ marginTop: "0.2rem" }}>
+                    Concluído em {new Date(log.completed_at).toLocaleString("pt-BR")}
+                  </div>
+                  {log.student_feedback && (
+                    <p style={{ margin: "0.55rem 0" }}>Comentário do aluno: "{log.student_feedback}"</p>
+                  )}
+                  {log.pain_report && (
+                    <p style={{ color: "#f87171", margin: "0.4rem 0" }}>
+                      Relato de dor ou desconforto: <strong>{log.pain_report}</strong>
+                    </p>
+                  )}
+                  {log.trainer_reply ? (
+                    <p className="muted" style={{ marginTop: "0.5rem" }}>
+                      Sua orientação enviada: <strong>{log.trainer_reply}</strong>
+                    </p>
+                  ) : (
+                    <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.75rem" }}>
+                      <input
+                        style={{ flex: 1 }}
+                        placeholder="Escreva um incentivo ou ajuste para o próximo treino..."
+                        value={replyTexts[log.id] || ""}
+                        onChange={(e) => setReplyTexts({ ...replyTexts, [log.id]: e.target.value })}
+                      />
+                      <button className="btn btn-primary" onClick={() => void handleReplyLog(log.id)}>
+                        Enviar Resposta
                       </button>
                     </div>
                   )}
@@ -594,112 +401,312 @@ export const TrainerDashboard: React.FC<{ token: string }> = ({ token }) => {
               ))
             )}
           </div>
-        </div>
-      )}
+        )}
 
-      {activeTab === "notes" && (
-        <div className="grid-2">
-          <div className="card">
-            <h3>Nova Informação / Anotação</h3>
-            <form onSubmit={handleCreateNote}>
-              <div className="field">
-                <label>Aluno</label>
-                <select value={selectedStudentId} onChange={(e) => setSelectedStudentId(e.target.value)}>
-                  {students.map((st) => (
-                    <option key={st.id} value={st.id}>
-                      {st.full_name}
-                    </option>
-                  ))}
-                </select>
+        {activePage === "schedule" && (
+          <div>
+            <div className="page-header">
+              <div>
+                <h2>Agenda de Aulas e Pedidos de Remarcação</h2>
+                <p>Você define os horários das aulas. Se o aluno precisar mudar um horário, o pedido dele aparece ao lado.</p>
               </div>
-              <div className="field">
-                <label>Visibilidade</label>
-                <select
-                  value={noteVisibility}
-                  onChange={(e) => setNoteVisibility(e.target.value as "private_trainer" | "shared_student")}
-                >
-                  <option value="private_trainer">Privada do Personal (Prontuário/Lesões — aluno NÃO vê)</option>
-                  <option value="shared_student">Compartilhada com o Aluno (Orientações/Avisos no app)</option>
-                </select>
+            </div>
+
+            <div className="grid-2">
+              <div className="card">
+                <h3>Marcar Novo Horário para um Aluno</h3>
+                <form onSubmit={handleCreateAppointment}>
+                  <div className="field">
+                    <label>Escolha o Aluno</label>
+                    <select value={selectedStudentId} onChange={(e) => setSelectedStudentId(e.target.value)}>
+                      {students.map((st) => (
+                        <option key={st.id} value={st.id}>
+                          {st.full_name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>Dia e Hora da Aula</label>
+                    <input required type="datetime-local" value={apptStart} onChange={(e) => setApptStart(e.target.value)} />
+                  </div>
+                  <div className="field">
+                    <label>Local da Aula ou Link Online</label>
+                    <input value={apptLocation} onChange={(e) => setApptLocation(e.target.value)} />
+                  </div>
+                  <button type="submit" className="btn btn-primary">
+                    <Calendar size={16} /> Agendar Horário
+                  </button>
+                </form>
+
+                <hr style={{ borderColor: "var(--border)", margin: "1.15rem 0" }} />
+                <h4 style={{ margin: "0 0 0.6rem 0" }}>Horários Marcados</h4>
+                {appointments.map((a) => (
+                  <div
+                    key={a.id}
+                    style={{
+                      padding: "0.65rem 0",
+                      borderBottom: "1px solid var(--border)",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      flexWrap: "wrap",
+                      gap: "0.5rem",
+                    }}
+                  >
+                    <div>
+                      <strong>{studentNameById(a.student_id)}</strong>
+                      <div className="muted">{new Date(a.starts_at).toLocaleString("pt-BR")}</div>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                      <span className="badge badge-warning">{STATUS_LABELS[a.status] || a.status}</span>
+                      {a.status === "scheduled" && (
+                        <>
+                          <button
+                            className="btn btn-outline btn-sm"
+                            onClick={() => void handleAppointmentStatus(a.id, "completed")}
+                          >
+                            Concluída
+                          </button>
+                          <button
+                            className="btn btn-danger btn-sm"
+                            onClick={() => void handleAppointmentStatus(a.id, "cancelled")}
+                          >
+                            Cancelar
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))}
               </div>
-              <div className="field">
-                <label>Título</label>
-                <input required value={noteTitle} onChange={(e) => setNoteTitle(e.target.value)} />
+
+              <div className="card">
+                <h3>Pedidos de Remarcação dos Alunos</h3>
+                {reschedules.length === 0 ? (
+                  <p className="muted">Nenhum aluno pediu remarcação até o momento.</p>
+                ) : (
+                  reschedules.map((r) => (
+                    <div
+                      key={r.id}
+                      style={{
+                        padding: "0.85rem",
+                        background: "#0f172a",
+                        borderRadius: "0.6rem",
+                        marginBottom: "0.65rem",
+                        border: "1px solid var(--border)",
+                      }}
+                    >
+                      <strong>{studentNameById(r.student_id)}</strong>
+                      <div style={{ fontSize: "0.88rem", margin: "0.3rem 0" }}>Motivo: {r.reason}</div>
+                      {r.suggested_slots && <div className="muted">Sugestão do aluno: {r.suggested_slots}</div>}
+                      {r.status === "pending" ? (
+                        <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.65rem" }}>
+                          <button className="btn btn-primary btn-sm" onClick={() => void handleResolveReschedule(r.id, "approved")}>
+                            Aceitar Pedido
+                          </button>
+                          <button className="btn btn-outline btn-sm" onClick={() => void handleResolveReschedule(r.id, "declined")}>
+                            Manter Horário Atual
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="badge badge-success" style={{ marginTop: "0.4rem" }}>
+                          {r.status === "approved" ? "Atendido" : "Recusado"}
+                        </span>
+                      )}
+                    </div>
+                  ))
+                )}
               </div>
-              <div className="field">
-                <label>Conteúdo</label>
-                <textarea required rows={3} value={noteContent} onChange={(e) => setNoteContent(e.target.value)} />
-              </div>
-              <button type="submit" className="btn btn-primary">
-                Salvar Anotação
-              </button>
-            </form>
+            </div>
           </div>
+        )}
 
-          <div className="card">
-            <h3>Histórico de Anotações ({notes.length})</h3>
-            {notes.map((n) => (
-              <div key={n.id} style={{ padding: "0.75rem", background: "#0f172a", borderRadius: "0.55rem", marginBottom: "0.65rem" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <strong>{n.title}</strong>
-                  {n.visibility === "private_trainer" ? (
-                    <span className="badge badge-private">
-                      <Lock size={12} /> Privada (Personal)
-                    </span>
-                  ) : (
-                    <span className="badge badge-success">
-                      <Share2 size={12} /> Visível ao Aluno
-                    </span>
-                  )}
-                </div>
-                <p style={{ margin: "0.4rem 0 0 0", fontSize: "0.88rem" }}>{n.content}</p>
+        {activePage === "students" && (
+          <div>
+            <div className="page-header">
+              <div>
+                <h2>Meus Alunos</h2>
+                <p>Cadastre seus alunos para liberar o acesso individual deles às fichas, vídeos e acompanhamento.</p>
               </div>
-            ))}
+            </div>
+
+            <div className="grid-2">
+              <div className="card">
+                <h3>Cadastrar Novo Aluno</h3>
+                <form onSubmit={handleCreateStudent}>
+                  <div className="field">
+                    <label>Nome Completo do Aluno</label>
+                    <input required value={newStudentName} onChange={(e) => setNewStudentName(e.target.value)} />
+                  </div>
+                  <div className="field">
+                    <label>E-mail do Aluno (usado para ele entrar no app)</label>
+                    <input required type="email" value={newStudentEmail} onChange={(e) => setNewStudentEmail(e.target.value)} />
+                  </div>
+                  <div className="field">
+                    <label>WhatsApp com DDD (opcional)</label>
+                    <input placeholder="Ex.: 5511988887777" value={newStudentPhone} onChange={(e) => setNewStudentPhone(e.target.value)} />
+                  </div>
+                  <div className="field">
+                    <label>Objetivo do Aluno</label>
+                    <input
+                      placeholder="Ex.: Emagrecimento, fortalecimento lombar"
+                      value={newStudentGoals}
+                      onChange={(e) => setNewStudentGoals(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Cuidados ou Lesões (opcional)</label>
+                    <input
+                      placeholder="Ex.: Condromalácia patelar leve"
+                      value={newStudentRestrictions}
+                      onChange={(e) => setNewStudentRestrictions(e.target.value)}
+                    />
+                  </div>
+                  <button type="submit" className="btn btn-primary">
+                    <Plus size={16} /> Cadastrar Aluno
+                  </button>
+                </form>
+              </div>
+
+              <div className="card">
+                <h3>Alunos Cadastrados ({students.length})</h3>
+                {students.map((st) => (
+                  <div
+                    key={st.id}
+                    style={{ padding: "0.85rem", background: "#0f172a", borderRadius: "0.6rem", marginBottom: "0.65rem" }}
+                  >
+                    <strong>{st.full_name}</strong> <span className="muted">({st.email})</span>
+                    {st.goals && <div className="muted">Objetivo: {st.goals}</div>}
+                    {st.restrictions && (
+                      <div style={{ fontSize: "0.83rem", color: "#fbbf24", marginTop: "0.2rem" }}>
+                        Cuidados/Restrições: {st.restrictions}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {activeTab === "students" && (
-        <div className="grid-2">
-          <div className="card">
-            <h3>Cadastrar Novo Aluno</h3>
-            <form onSubmit={handleCreateStudent}>
-              <div className="field">
-                <label>Nome Completo</label>
-                <input required value={newStudentName} onChange={(e) => setNewStudentName(e.target.value)} />
+        {activePage === "notes" && (
+          <div>
+            <div className="page-header">
+              <div>
+                <h2>Anotações e Avisos Diversos</h2>
+                <p>
+                  Registre observações particulares suas (que o aluno não vê) ou publique avisos e orientações que
+                  aparecem no aplicativo dele.
+                </p>
               </div>
-              <div className="field">
-                <label>E-mail de Acesso</label>
-                <input required type="email" value={newStudentEmail} onChange={(e) => setNewStudentEmail(e.target.value)} />
+            </div>
+
+            <div className="grid-2">
+              <div className="card">
+                <h3>Nova Anotação ou Aviso</h3>
+                <form onSubmit={handleCreateNote}>
+                  <div className="field">
+                    <label>Aluno</label>
+                    <select value={selectedStudentId} onChange={(e) => setSelectedStudentId(e.target.value)}>
+                      {students.map((st) => (
+                        <option key={st.id} value={st.id}>
+                          {st.full_name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>Quem pode ver esta anotação?</label>
+                    <select
+                      value={noteVisibility}
+                      onChange={(e) => setNoteVisibility(e.target.value as "private_trainer" | "shared_student")}
+                    >
+                      <option value="private_trainer">Anotação Privada (Só eu vejo — lesões, observações pessoais)</option>
+                      <option value="shared_student">Aviso para o Aluno (Aparece no celular dele)</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>Assunto / Título</label>
+                    <input
+                      required
+                      value={noteTitle}
+                      onChange={(e) => setNoteTitle(e.target.value)}
+                      placeholder="Ex.: Alongamento antes do treino"
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Texto da Anotação</label>
+                    <textarea required rows={3} value={noteContent} onChange={(e) => setNoteContent(e.target.value)} />
+                  </div>
+                  <button type="submit" className="btn btn-primary">
+                    Salvar Anotação
+                  </button>
+                </form>
               </div>
-              <div className="field">
-                <label>WhatsApp (E.164)</label>
-                <input placeholder="+5511988887777" value={newStudentPhone} onChange={(e) => setNewStudentPhone(e.target.value)} />
+
+              <div className="card">
+                <h3>Anotações Registradas ({notes.length})</h3>
+                {notes.map((n) => (
+                  <div
+                    key={n.id}
+                    style={{
+                      padding: "0.85rem",
+                      background: "#0f172a",
+                      borderRadius: "0.6rem",
+                      marginBottom: "0.65rem",
+                      border: "1px solid var(--border)",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
+                      <div>
+                        <strong>{n.title}</strong>
+                        <span className="muted"> · {studentNameById(n.student_id)}</span>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                        {n.visibility === "private_trainer" ? (
+                          <span className="badge badge-private">
+                            <Lock size={12} /> Só você vê
+                          </span>
+                        ) : (
+                          <span className="badge badge-success">
+                            <Share2 size={12} /> Aluno vê
+                          </span>
+                        )}
+                        <button className="btn btn-danger btn-sm" onClick={() => void handleDeleteNote(n.id)}>
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                    <p style={{ margin: "0.45rem 0 0 0", fontSize: "0.89rem" }}>{n.content}</p>
+                  </div>
+                ))}
               </div>
-              <div className="field">
-                <label>Objetivos Principais</label>
-                <input value={newStudentGoals} onChange={(e) => setNewStudentGoals(e.target.value)} />
-              </div>
-              <button type="submit" className="btn btn-primary">
-                <Plus size={16} /> Cadastrar Aluno
-              </button>
-            </form>
+            </div>
           </div>
+        )}
 
-          <div className="card">
-            <h3>Carteira de Alunos Ativos</h3>
-            {students.map((st) => (
-              <div key={st.id} style={{ padding: "0.75rem", background: "#0f172a", borderRadius: "0.55rem", marginBottom: "0.6rem" }}>
-                <strong>{st.full_name}</strong> <span className="muted">({st.email})</span>
-                {st.goals && <div className="muted">Objetivo: {st.goals}</div>}
-                {st.restrictions && <div style={{ fontSize: "0.82rem", color: "#fbbf24" }}>Restrições: {st.restrictions}</div>}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+        {activePage === "whatsapp" && <WhatsAppSettingsPanel token={token} />}
+      </section>
 
-      {activeTab === "whatsapp" && <WhatsAppSettingsPanel token={token} />}
+      {/* MENU LATERAL À DIREITA SEPARADO POR PÁGINA */}
+      <aside className="trainer-right-sidebar" aria-label="Menu de Páginas do Personal">
+        <div className="sidebar-section-label">Páginas do Painel</div>
+        {menuItems.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={`right-nav-btn ${activePage === item.id ? "active" : ""}`}
+            onClick={() => setActivePage(item.id)}
+          >
+            {item.icon}
+            <div className="nav-text">
+              <span className="nav-title">{item.title}</span>
+              <span className="nav-sub">{item.subtitle}</span>
+            </div>
+          </button>
+        ))}
+      </aside>
     </div>
   );
 };
