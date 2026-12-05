@@ -1,4 +1,9 @@
-fastapi>=0.115.0,<1.0.0
+# Pin conhecido-bom: FastAPI 0.165.1 chama opentelemetry._logs.get_logger com
+# argumentos posicionais; opentelemetry-api 1.46.0 mudou a assinatura e quebra
+# todas as requisicoes em runtime (TypeError em fastapi/telemetry/_asgi.py).
+# Manter os dois pinados ate o FastAPI suportar opentelemetry-api >= 1.46.
+fastapi==0.165.1
+opentelemetry-api==1.45.3
 python-multipart>=0.0.9,<1.0.0
 uvicorn[standard]>=0.30.0,<1.0.0
 pydantic>=2.8.0,<3.0.0
